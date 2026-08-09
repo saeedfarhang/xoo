@@ -1,0 +1,30 @@
+# Binaries
+*.exe
+*.dll
+*.so
+*.dylib
+/xoo-api
+**/data/
+*.db
+
+# Env
+.env
+.env.*
+!.env.example
+web/.env.local
+api/.env
+
+# IDE / OS
+.idea/
+.vscode/
+.cursor/
+.DS_Store
+
+# Node
+web/node_modules/
+web/.next/
+web/out/
+web/*.tsbuildinfo
+
+# Go
+api/vendor/

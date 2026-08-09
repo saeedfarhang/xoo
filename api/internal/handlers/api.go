@@ -1,0 +1,363 @@
+package handlers
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/xooshe/xoo/api/internal/auth"
+	"github.com/xooshe/xoo/api/internal/db"
+	"github.com/xooshe/xoo/api/internal/models"
+)
+
+type contextKey string
+
+const userKey contextKey = "telegram_user"
+
+type API struct {
+	Store    *db.Store
+	BotToken string
+	CORS     string
+	DevMode  bool // when true, accept X-Dev-User-Id without initData
+}
+
+func (a *API) Router() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", a.handleHealth)
+	mux.HandleFunc("GET /api/me", a.withAuth(a.handleMe))
+	mux.HandleFunc("GET /api/notes", a.withAuth(a.handleListNotes))
+	mux.HandleFunc("POST /api/notes", a.withAuth(a.handleCreateNote))
+	mux.HandleFunc("GET /api/notes/{id}", a.withAuth(a.handleGetNote))
+	mux.HandleFunc("PATCH /api/notes/{id}", a.withAuth(a.handleUpdateNote))
+	mux.HandleFunc("DELETE /api/notes/{id}", a.withAuth(a.handleDeleteNote))
+	mux.HandleFunc("GET /api/checklists", a.withAuth(a.handleListChecklists))
+	mux.HandleFunc("POST /api/checklists", a.withAuth(a.handleCreateChecklist))
+	mux.HandleFunc("POST /api/checklists/bulk-delete", a.withAuth(a.handleBulkDeleteChecklists))
+	mux.HandleFunc("GET /api/checklists/{id}", a.withAuth(a.handleGetChecklist))
+	mux.HandleFunc("PATCH /api/checklists/{id}", a.withAuth(a.handleUpdateChecklist))
+	mux.HandleFunc("DELETE /api/checklists/{id}", a.withAuth(a.handleDeleteChecklist))
+	mux.HandleFunc("POST /api/checklists/{id}/items", a.withAuth(a.handleAddItem))
+	mux.HandleFunc("PATCH /api/checklists/{id}/items/{itemId}", a.withAuth(a.handleUpdateItem))
+	mux.HandleFunc("DELETE /api/checklists/{id}/items/{itemId}", a.withAuth(a.handleDeleteItem))
+	return a.cors(mux)
+}
+
+func (a *API) cors(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := a.CORS
+		if origin == "" {
+			origin = "*"
+		}
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Telegram-Init-Data, X-Dev-User-Id")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (a *API) withAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		initData := auth.ExtractInitData(r.Header.Get("Authorization"), r.Header.Get("X-Telegram-Init-Data"))
+		var user *auth.TelegramUser
+		var err error
+		if initData != "" {
+			user, err = auth.ValidateInitData(initData, a.BotToken, 24*time.Hour)
+			if err != nil {
+				writeError(w, http.StatusUnauthorized, "invalid telegram auth")
+				return
+			}
+		} else if a.DevMode {
+			devID := r.Header.Get("X-Dev-User-Id")
+			if devID == "" {
+				writeError(w, http.StatusUnauthorized, "missing telegram auth")
+				return
+			}
+			var id int64
+			if _, err := parseInt64(devID, &id); err != nil || id == 0 {
+				writeError(w, http.StatusUnauthorized, "invalid dev user")
+				return
+			}
+			user = &auth.TelegramUser{ID: id, FirstName: "Dev", Username: "dev"}
+		} else {
+			writeError(w, http.StatusUnauthorized, "missing telegram auth")
+			return
+		}
+
+		_ = a.Store.UpsertUser(models.User{
+			TelegramID: user.ID,
+			Username:   user.Username,
+			FirstName:  user.FirstName,
+		})
+		ctx := context.WithValue(r.Context(), userKey, user)
+		next(w, r.WithContext(ctx))
+	}
+}
+
+func currentUser(r *http.Request) *auth.TelegramUser {
+	u, _ := r.Context().Value(userKey).(*auth.TelegramUser)
+	return u
+}
+
+func (a *API) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (a *API) handleMe(w http.ResponseWriter, r *http.Request) {
+	u := currentUser(r)
+	writeJSON(w, http.StatusOK, u)
+}
+
+func (a *API) handleListNotes(w http.ResponseWriter, r *http.Request) {
+	notes, err := a.Store.ListNotes(currentUser(r).ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list notes")
+		return
+	}
+	writeJSON(w, http.StatusOK, notes)
+}
+
+func (a *API) handleCreateNote(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Title string `json:"title"`
+		Body  string `json:"body"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if strings.TrimSpace(body.Title) == "" {
+		body.Title = "Untitled"
+	}
+	note, err := a.Store.CreateNote(currentUser(r).ID, body.Title, body.Body)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create note")
+		return
+	}
+	writeJSON(w, http.StatusCreated, note)
+}
+
+func (a *API) handleGetNote(w http.ResponseWriter, r *http.Request) {
+	note, err := a.Store.GetNote(currentUser(r).ID, r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "note not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to get note")
+		return
+	}
+	writeJSON(w, http.StatusOK, note)
+}
+
+func (a *API) handleUpdateNote(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Title string `json:"title"`
+		Body  string `json:"body"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	note, err := a.Store.UpdateNote(currentUser(r).ID, r.PathValue("id"), body.Title, body.Body)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "note not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to update note")
+		return
+	}
+	writeJSON(w, http.StatusOK, note)
+}
+
+func (a *API) handleDeleteNote(w http.ResponseWriter, r *http.Request) {
+	if err := a.Store.DeleteNote(currentUser(r).ID, r.PathValue("id")); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "note not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to delete note")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) handleListChecklists(w http.ResponseWriter, r *http.Request) {
+	lists, err := a.Store.ListChecklists(currentUser(r).ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list checklists")
+		return
+	}
+	writeJSON(w, http.StatusOK, lists)
+}
+
+func (a *API) handleCreateChecklist(w http.ResponseWriter, r *http.Request) {
+	var body models.ChecklistInput
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if strings.TrimSpace(body.Title) == "" {
+		body.Title = "Checklist"
+	}
+	list, err := a.Store.CreateChecklist(currentUser(r).ID, body)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create checklist")
+		return
+	}
+	writeJSON(w, http.StatusCreated, list)
+}
+
+func (a *API) handleGetChecklist(w http.ResponseWriter, r *http.Request) {
+	list, err := a.Store.GetChecklist(currentUser(r).ID, r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "checklist not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to get checklist")
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (a *API) handleUpdateChecklist(w http.ResponseWriter, r *http.Request) {
+	var body models.ChecklistInput
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	list, err := a.Store.UpdateChecklist(currentUser(r).ID, r.PathValue("id"), body)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "checklist not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to update checklist")
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (a *API) handleDeleteChecklist(w http.ResponseWriter, r *http.Request) {
+	if err := a.Store.DeleteChecklist(currentUser(r).ID, r.PathValue("id")); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "checklist not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to delete checklist")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) handleBulkDeleteChecklists(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		IDs []string `json:"ids"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if len(body.IDs) == 0 {
+		writeError(w, http.StatusBadRequest, "ids required")
+		return
+	}
+	if len(body.IDs) > 200 {
+		writeError(w, http.StatusBadRequest, "too many ids")
+		return
+	}
+	n, err := a.Store.DeleteChecklists(currentUser(r).ID, body.IDs)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete checklists")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"deleted": n})
+}
+
+func (a *API) handleAddItem(w http.ResponseWriter, r *http.Request) {
+	var body models.ItemInput
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if body.Text == nil || strings.TrimSpace(*body.Text) == "" {
+		writeError(w, http.StatusBadRequest, "text required")
+		return
+	}
+	item, err := a.Store.AddItem(currentUser(r).ID, r.PathValue("id"), body)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "checklist not found")
+			return
+		}
+		if strings.Contains(err.Error(), "text required") {
+			writeError(w, http.StatusBadRequest, "text required")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to add item")
+		return
+	}
+	writeJSON(w, http.StatusCreated, item)
+}
+
+func (a *API) handleUpdateItem(w http.ResponseWriter, r *http.Request) {
+	var body models.ItemInput
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	item, err := a.Store.UpdateItem(currentUser(r).ID, r.PathValue("id"), r.PathValue("itemId"), body)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "item not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to update item")
+		return
+	}
+	writeJSON(w, http.StatusOK, item)
+}
+
+func (a *API) handleDeleteItem(w http.ResponseWriter, r *http.Request) {
+	if err := a.Store.DeleteItem(currentUser(r).ID, r.PathValue("id"), r.PathValue("itemId")); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "item not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to delete item")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func parseInt64(s string, out *int64) (int, error) {
+	var n int64
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < '0' || c > '9' {
+			return 0, errors.New("not a number")
+		}
+		n = n*10 + int64(c-'0')
+	}
+	*out = n
+	return 0, nil
+}

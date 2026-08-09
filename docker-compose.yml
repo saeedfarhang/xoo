@@ -1,0 +1,29 @@
+services:
+  api:
+    build:
+      context: ./api
+    environment:
+      BOT_TOKEN: ${BOT_TOKEN:-}
+      WEBAPP_URL: ${WEBAPP_URL:-}
+      API_ADDR: ":8080"
+      DATABASE_PATH: /data/xoo.db
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000}
+      DEV_MODE: ${DEV_MODE:-false}
+    volumes:
+      - api-data:/data
+    ports:
+      - "8080:8080"
+
+  web:
+    build:
+      context: ./web
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8080}
+        NEXT_PUBLIC_DEV_MODE: ${NEXT_PUBLIC_DEV_MODE:-false}
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+
+volumes:
+  api-data:
