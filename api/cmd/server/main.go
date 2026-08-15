@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/joho/godotenv"
+	"github.com/xooshe/xoo/api/internal/auth"
 	"github.com/xooshe/xoo/api/internal/bot"
 	"github.com/xooshe/xoo/api/internal/db"
 	"github.com/xooshe/xoo/api/internal/handlers"
@@ -75,7 +76,8 @@ func main() {
 		log.Printf("bot disabled (set BOT_TOKEN + WEBAPP_URL for chat UX + reminders)")
 	}
 
-	log.Printf("api listening on %s (dev_mode=%v)", addr, devMode)
+	log.Printf("api listening on %s (dev_mode=%v cors=%q webapp=%q bot=%s cookie_secure=%q)",
+		addr, devMode, cors, webAppURL, auth.TokenFingerprint(botToken), os.Getenv("COOKIE_SECURE"))
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           api.Router(),

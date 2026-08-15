@@ -3,9 +3,12 @@ package bot
 import (
 	"encoding/json"
 	"log"
+	"net/url"
 	"strconv"
+	"strings"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
+	"github.com/xooshe/xoo/api/internal/auth"
 	"github.com/xooshe/xoo/api/internal/db"
 )
 
@@ -35,6 +38,79 @@ func (c *Client) Username() string {
 		return ""
 	}
 	return c.api.Self.UserName
+}
+
+func (c *Client) telegramUser(userID int64) *auth.TelegramUser {
+	u := &auth.TelegramUser{ID: userID}
+	if rec, err := c.store.GetUser(userID); err == nil && rec != nil {
+		u.FirstName = rec.FirstName
+		u.Username = rec.Username
+	}
+	return u
+}
+
+func (c *Client) appURL(userID int64) string {
+	base := strings.TrimSpace(c.webAppURL)
+	if base == "" || userID == 0 {
+		return base
+	}
+	tok, err := auth.IssueLinkToken(c.telegramUser(userID), 0)
+	if err != nil {
+		log.Printf("bot link token: %v", err)
+		return base
+	}
+	full := appendAuthQuery(base, tok)
+	if parsed, err := url.Parse(full); err == nil {
+		q := parsed.Query()
+		keys := make([]string, 0, len(q))
+		for k := range q {
+			keys = append(keys, k)
+		}
+		log.Printf("bot open-app user=%d scheme=%s host=%s path=%s query_keys=%v tg_auth_len=%d tg_auth_prefix=%s",
+			userID, parsed.Scheme, parsed.Host, parsed.Path, keys, len(tok), auth.Redact(tok, 8))
+	} else {
+		log.Printf("bot open-app user=%d url_len=%d tg_auth_len=%d", userID, len(full), len(tok))
+	}
+	return full
+}
+
+func appendAuthQuery(base, token string) string {
+	u, err := url.Parse(base)
+	if err != nil {
+		sep := "?"
+		if strings.Contains(base, "?") {
+			sep = "&"
+		}
+		return base + sep + "tg_auth=" + url.QueryEscape(token)
+	}
+	q := u.Query()
+	q.Set("tg_auth", token)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+func (c *Client) setMenuButton(userID int64) {
+	if c == nil || c.api == nil || userID == 0 {
+		return
+	}
+	app := c.appURL(userID)
+	if !strings.HasPrefix(app, "https://") {
+		return
+	}
+	params := tgbotapi.Params{}
+	params["chat_id"] = strconv.FormatInt(userID, 10)
+	raw, err := json.Marshal(map[string]any{
+		"type":    "web_app",
+		"text":    "Open",
+		"web_app": map[string]string{"url": app},
+	})
+	if err != nil {
+		return
+	}
+	params["menu_button"] = string(raw)
+	if _, err := c.api.MakeRequest("setChatMenuButton", params); err != nil {
+		log.Printf("bot setChatMenuButton: %v", err)
+	}
 }
 
 type ReminderOpts struct {
@@ -67,7 +143,7 @@ func (c *Client) SendReminder(chatID int64, text string, opts ReminderOpts) erro
 	if c == nil || c.api == nil {
 		return nil
 	}
-	return c.sendParams("sendMessage", chatID, 0, text, reminderMarkup(opts.ChecklistID, opts.ItemID, c.webAppURL))
+	return c.sendParams("sendMessage", chatID, 0, text, reminderMarkup(opts.ChecklistID, opts.ItemID, c.appURL(chatID)))
 }
 
 func (c *Client) send(chatID int64, text string, m *inlineMarkup) {

@@ -27,6 +27,7 @@ services:
       CORS_ORIGIN: ${CORS_ORIGIN:-https://biblique.xooshe.app}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       TELEGRAM_AUTH_MAX_AGE: ${TELEGRAM_AUTH_MAX_AGE:-24h}
+      TELEGRAM_LINK_TTL: ${TELEGRAM_LINK_TTL:-168h}
       DEV_MODE: ${DEV_MODE:-false}
     expose:
       - "8080"

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 
@@ -28,6 +29,7 @@ func (a *API) Router() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.handleHealth)
 	mux.HandleFunc("POST /api/auth/telegram", a.handleAuthTelegram)
+	mux.HandleFunc("POST /api/auth/probe", a.handleAuthProbe)
 	mux.HandleFunc("POST /api/auth/login", a.handleAuthLogin)
 	mux.HandleFunc("POST /api/auth/dev", a.handleAuthDev)
 	mux.HandleFunc("POST /api/auth/logout", a.handleAuthLogout)
@@ -90,6 +92,8 @@ func (a *API) withAuth(next http.HandlerFunc) http.HandlerFunc {
 		} else if initData := auth.ExtractInitData(r.Header.Get("Authorization"), r.Header.Get("X-Telegram-Init-Data")); initData != "" {
 			u, err := auth.ValidateInitData(initData, a.BotToken, auth.AuthMaxAge())
 			if err != nil {
+				log.Printf("auth tma-header FAIL path=%s %s err=%v bot=%s",
+					r.URL.Path, auth.InitDataSummary(initData), err, auth.TokenFingerprint(a.BotToken))
 				if errors.Is(err, auth.ErrExpiredInitData) {
 					writeError(w, http.StatusUnauthorized, "telegram login expired")
 					return

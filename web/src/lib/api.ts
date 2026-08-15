@@ -225,11 +225,35 @@ async function storeAuth(res: AuthResponse): Promise<AuthResponse> {
   return res;
 }
 
-export async function authTelegramInitData(initData: string) {
+export async function reportAuthProbe(probe: Record<string, unknown>) {
+  try {
+    await api("/api/auth/probe", {
+      method: "POST",
+      body: JSON.stringify(probe),
+    }, { auth: false });
+  } catch {
+    /* logging only */
+  }
+}
+
+export async function authTelegramLink(linkToken: string, probe?: Record<string, unknown>) {
   return storeAuth(
     await api<AuthResponse>(
       "/api/auth/telegram",
-      { method: "POST", body: JSON.stringify({ init_data: initData }) },
+      {
+        method: "POST",
+        body: JSON.stringify({ link_token: linkToken, probe }),
+      },
+      { auth: false },
+    ),
+  );
+}
+
+export async function authTelegramInitData(initData: string, probe?: Record<string, unknown>) {
+  return storeAuth(
+    await api<AuthResponse>(
+      "/api/auth/telegram",
+      { method: "POST", body: JSON.stringify({ init_data: initData, probe }) },
       { auth: false },
     ),
   );

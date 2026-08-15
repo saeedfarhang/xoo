@@ -14,15 +14,16 @@ const pageSize = 6
 func (c *Client) handleCommand(chatID int64, userID int64, firstName, text string) {
 	cmd := strings.Fields(text)[0]
 	cmd = strings.Split(cmd, "@")[0]
+	c.setMenuButton(userID)
 	switch cmd {
 	case "/start", "/menu":
 		_ = c.store.UpsertUser(models.User{
 			TelegramID: userID,
 			FirstName:  firstName,
 		})
-		c.send(chatID, formatHome(firstName), menuMarkup(c.webAppURL))
+		c.send(chatID, formatHome(firstName), menuMarkup(c.appURL(userID)))
 	case "/help":
-		c.send(chatID, formatHelp(), menuMarkup(c.webAppURL))
+		c.send(chatID, formatHelp(), menuMarkup(c.appURL(userID)))
 	case "/notes":
 		c.showNotes(chatID, userID, 0, 0, false)
 	case "/lists":
@@ -30,7 +31,7 @@ func (c *Client) handleCommand(chatID int64, userID int64, firstName, text strin
 	case "/today":
 		c.showToday(chatID, userID, 0, false)
 	default:
-		c.send(chatID, "Try /notes, /lists, /today — or /start for the menu.", menuMarkup(c.webAppURL))
+		c.send(chatID, "Try /notes, /lists, /today — or /start for the menu.", menuMarkup(c.appURL(userID)))
 	}
 }
 
@@ -39,7 +40,7 @@ func (c *Client) handleCallback(chatID int64, messageID int, userID int64, data,
 	switch {
 	case data == "menu":
 		c.answerCallback(callbackID, "")
-		c.edit(chatID, messageID, formatHome(""), menuMarkup(c.webAppURL))
+		c.edit(chatID, messageID, formatHome(""), menuMarkup(c.appURL(userID)))
 	case data == "today":
 		c.answerCallback(callbackID, "Today")
 		c.showToday(chatID, userID, messageID, true)
@@ -73,11 +74,11 @@ func (c *Client) handleCallback(chatID int64, messageID int, userID int64, data,
 func (c *Client) showNotes(chatID, userID int64, page, messageID int, edit bool) {
 	notes, err := c.store.ListNotes(userID)
 	if err != nil {
-		c.send(chatID, "Couldn’t load notes.", menuMarkup(c.webAppURL))
+		c.send(chatID, "Couldn’t load notes.", menuMarkup(c.appURL(userID)))
 		return
 	}
 	text, items, totalPages := formatNotesList(notes, page, pageSize)
-	m := notesListMarkupLabeled(page, totalPages, items, c.webAppURL)
+	m := notesListMarkupLabeled(page, totalPages, items, c.appURL(userID))
 	if edit && messageID > 0 {
 		c.edit(chatID, messageID, text, m)
 		return
@@ -89,14 +90,14 @@ func (c *Client) showNote(chatID, userID int64, id string, messageID int, edit b
 	n, err := c.store.GetNote(userID, id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			c.send(chatID, "Note not found.", notesListMarkupLabeled(0, 0, nil, c.webAppURL))
+			c.send(chatID, "Note not found.", notesListMarkupLabeled(0, 0, nil, c.appURL(userID)))
 			return
 		}
-		c.send(chatID, "Couldn’t load note.", menuMarkup(c.webAppURL))
+		c.send(chatID, "Couldn’t load note.", menuMarkup(c.appURL(userID)))
 		return
 	}
 	text := formatNote(n)
-	m := noteViewMarkup(c.webAppURL)
+	m := noteViewMarkup(c.appURL(userID))
 	if edit && messageID > 0 {
 		c.edit(chatID, messageID, text, m)
 		return
@@ -107,11 +108,11 @@ func (c *Client) showNote(chatID, userID int64, id string, messageID int, edit b
 func (c *Client) showLists(chatID, userID int64, page, messageID int, edit bool) {
 	lists, err := c.store.ListChecklists(userID)
 	if err != nil {
-		c.send(chatID, "Couldn’t load lists.", menuMarkup(c.webAppURL))
+		c.send(chatID, "Couldn’t load lists.", menuMarkup(c.appURL(userID)))
 		return
 	}
 	text, items, totalPages := formatListsList(lists, page, pageSize)
-	m := listsListMarkupLabeled(page, totalPages, items, c.webAppURL)
+	m := listsListMarkupLabeled(page, totalPages, items, c.appURL(userID))
 	if edit && messageID > 0 {
 		c.edit(chatID, messageID, text, m)
 		return
@@ -123,14 +124,14 @@ func (c *Client) showChecklist(chatID, userID int64, id string, messageID int, e
 	list, err := c.store.GetChecklist(userID, id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			c.send(chatID, "List not found.", listsListMarkupLabeled(0, 0, nil, c.webAppURL))
+			c.send(chatID, "List not found.", listsListMarkupLabeled(0, 0, nil, c.appURL(userID)))
 			return
 		}
-		c.send(chatID, "Couldn’t load list.", menuMarkup(c.webAppURL))
+		c.send(chatID, "Couldn’t load list.", menuMarkup(c.appURL(userID)))
 		return
 	}
 	text, items := formatChecklist(list)
-	m := checklistViewMarkup(list.ID, items, c.webAppURL)
+	m := checklistViewMarkup(list.ID, items, c.appURL(userID))
 	if edit && messageID > 0 {
 		c.edit(chatID, messageID, text, m)
 		return
@@ -141,11 +142,11 @@ func (c *Client) showChecklist(chatID, userID int64, id string, messageID int, e
 func (c *Client) showToday(chatID, userID int64, messageID int, edit bool) {
 	lists, err := c.store.ListChecklists(userID)
 	if err != nil {
-		c.send(chatID, "Couldn’t load today.", menuMarkup(c.webAppURL))
+		c.send(chatID, "Couldn’t load today.", menuMarkup(c.appURL(userID)))
 		return
 	}
 	text, items := formatToday(lists)
-	m := todayMarkup(items, c.webAppURL)
+	m := todayMarkup(items, c.appURL(userID))
 	if edit && messageID > 0 {
 		c.edit(chatID, messageID, text, m)
 		return

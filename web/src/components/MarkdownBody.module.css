@@ -6,6 +6,11 @@
   overflow-wrap: anywhere;
 }
 
+.mdEmpty {
+  color: var(--text-muted);
+  font-size: 0.95rem;
+}
+
 .md > :first-child {
   margin-top: 0;
 }

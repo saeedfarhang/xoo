@@ -3,6 +3,17 @@ type HapticNotification = "error" | "success" | "warning";
 
 type TelegramWebApp = {
   initData: string;
+  initDataUnsafe?: {
+    query_id?: string;
+    user?: { id?: number; username?: string; first_name?: string };
+    auth_date?: number;
+    hash?: string;
+    start_param?: string;
+    chat_type?: string;
+    chat_instance?: string;
+  };
+  version?: string;
+  platform?: string;
   colorScheme?: "light" | "dark";
   ready: () => void;
   expand: () => void;

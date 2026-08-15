@@ -11,6 +11,8 @@ import (
 	"github.com/xooshe/xoo/api/internal/models"
 )
 
+const catchupWindow = 10 * time.Minute
+
 type Sender interface {
 	SendReminder(chatID int64, text string, opts bot.ReminderOpts) error
 }
@@ -20,67 +22,97 @@ func Start(store *db.Store, sender Sender, interval time.Duration) {
 	if interval <= 0 {
 		interval = time.Minute
 	}
-	log.Printf("notify worker started (interval=%s)", interval)
+	log.Printf("notify worker started (interval=%s catchup=%s)", interval, catchupWindow)
 	t := time.NewTicker(interval)
 	defer t.Stop()
-	// Run once immediately
-	runOnce(store, sender, interval)
+	runOnce(store, sender)
 	for range t.C {
-		runOnce(store, sender, interval)
+		runOnce(store, sender)
 	}
 }
 
-func runOnce(store *db.Store, sender Sender, interval time.Duration) {
+func runOnce(store *db.Store, sender Sender) {
 	lists, err := store.ListNotifyCandidates()
 	if err != nil {
 		log.Printf("notify: list candidates: %v", err)
 		return
 	}
+	if len(lists) == 0 {
+		return
+	}
+	log.Printf("notify: tick candidates=%d", len(lists))
 	now := time.Now().UTC()
 	for i := range lists {
-		c := &lists[i]
-		processChecklist(store, sender, c, now, interval)
+		processChecklist(store, sender, &lists[i], now)
 	}
 }
 
-func processChecklist(store *db.Store, sender Sender, c *models.Checklist, nowUTC time.Time, interval time.Duration) {
-	if !c.NotifyEnabled || len(c.NotifyOffsets) == 0 {
+func processChecklist(store *db.Store, sender Sender, c *models.Checklist, nowUTC time.Time) {
+	if !c.NotifyEnabled {
 		return
+	}
+	offsets := c.NotifyOffsets
+	if len(offsets) == 0 {
+		offsets = []string{models.NotifyAtDue}
 	}
 	loc := loadLocation(c.NotifyTZ)
 	nowLocal := nowUTC.In(loc)
 
-	date := ""
-	if c.OccurrenceDate != nil && strings.TrimSpace(*c.OccurrenceDate) != "" {
-		date = *c.OccurrenceDate
-	} else if c.DueDate != nil {
-		date = *c.DueDate
+	date := checklistDate(c)
+	hasItemTimes := false
+	for i := range c.Items {
+		item := &c.Items[i]
+		if item.Done || item.DueTime == nil || strings.TrimSpace(*item.DueTime) == "" {
+			continue
+		}
+		hasItemTimes = true
+		itemDate := date
+		if item.DueDate != nil && strings.TrimSpace(*item.DueDate) != "" {
+			itemDate = strings.TrimSpace(*item.DueDate)
+		}
+		if itemDate == "" {
+			itemDate = nowLocal.Format("2006-01-02")
+		}
+		dueAt, ok := dueInstant(itemDate, item.DueTime, loc)
+		if !ok {
+			log.Printf("notify: bad item time checklist=%s item=%s date=%s time=%s tz=%s", c.ID, item.ID, itemDate, *item.DueTime, loc.String())
+			continue
+		}
+		for _, offset := range offsets {
+			tryFire(store, sender, c, &item.ID, item.Text, offset, dueAt, nowLocal)
+		}
+	}
+	if hasItemTimes {
+		return
 	}
 	if date == "" {
 		return
 	}
+	dueAt, ok := dueInstant(date, nil, loc)
+	if !ok {
+		log.Printf("notify: bad list date checklist=%s date=%s", c.ID, date)
+		return
+	}
+	for _, offset := range offsets {
+		tryFire(store, sender, c, nil, "", offset, dueAt, nowLocal)
+	}
+}
 
-	hasItemTimes := false
-	for _, item := range c.Items {
-		if !item.Done && item.DueTime != nil && strings.TrimSpace(*item.DueTime) != "" {
-			hasItemTimes = true
-			dueAt, ok := dueInstant(date, item.DueTime, loc)
-			if !ok {
-				continue
-			}
-			for _, offset := range c.NotifyOffsets {
-				tryFire(store, sender, c, &item.ID, item.Text, offset, dueAt, nowLocal, interval)
-			}
-		}
+func checklistDate(c *models.Checklist) string {
+	if c.OccurrenceDate != nil && strings.TrimSpace(*c.OccurrenceDate) != "" {
+		return strings.TrimSpace(*c.OccurrenceDate)
 	}
-	if !hasItemTimes {
-		dueAt, ok := dueInstant(date, nil, loc)
-		if ok {
-			for _, offset := range c.NotifyOffsets {
-				tryFire(store, sender, c, nil, "", offset, dueAt, nowLocal, interval)
-			}
-		}
+	if c.DueDate != nil {
+		return strings.TrimSpace(*c.DueDate)
 	}
+	return ""
+}
+
+func inFireWindow(fireAt, nowLocal time.Time, window time.Duration) bool {
+	if nowLocal.Before(fireAt) {
+		return false
+	}
+	return nowLocal.Sub(fireAt) < window
 }
 
 func tryFire(
@@ -91,15 +123,13 @@ func tryFire(
 	itemText string,
 	offsetKey string,
 	dueAt, nowLocal time.Time,
-	interval time.Duration,
 ) {
 	delta, ok := offsetDuration(offsetKey)
 	if !ok {
 		return
 	}
 	fireAt := dueAt.Add(-delta)
-	// Window: [fireAt, fireAt+interval)
-	if nowLocal.Before(fireAt) || !nowLocal.Before(fireAt.Add(interval)) {
+	if !inFireWindow(fireAt, nowLocal, catchupWindow) {
 		return
 	}
 	fireDate := dueAt.Format("2006-01-02")
@@ -116,16 +146,22 @@ func tryFire(
 		ChecklistID: c.ID,
 		ItemID:      itemID,
 	}); err != nil {
-		log.Printf("notify: send to %d: %v", c.UserID, err)
+		log.Printf("notify: send to %d checklist=%s: %v (open the bot with /start once)", c.UserID, c.ID, err)
 		store.ClearNotificationLog(c.ID, itemID, offsetKey, fireDate)
 	} else {
-		log.Printf("notify: sent %s for checklist=%s item=%v", offsetKey, c.ID, itemID)
+		log.Printf("notify: sent %s checklist=%s item=%v fire_at=%s tz=%s", offsetKey, c.ID, itemID, fireAt.Format(time.RFC3339), locName(c.NotifyTZ))
 	}
+}
+
+func locName(tz string) string {
+	if strings.TrimSpace(tz) == "" {
+		return "UTC"
+	}
+	return strings.TrimSpace(tz)
 }
 
 func buildMessage(listTitle, itemText, offsetKey string, dueAt time.Time) string {
 	when := dueAt.Format("15:04")
-	// HTML for Telegram parse_mode
 	esc := func(s string) string {
 		r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 		return r.Replace(s)
@@ -189,14 +225,14 @@ func dueInstant(date string, timeStr *string, loc *time.Location) (time.Time, bo
 func loadLocation(tz string) *time.Location {
 	tz = strings.TrimSpace(tz)
 	if tz == "" {
-		tz = "UTC"
+		return time.UTC
 	}
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
+		log.Printf("notify: unknown tz %q (install tzdata); using UTC", tz)
 		return time.UTC
 	}
 	return loc
 }
 
-// Ensure bot.Client satisfies Sender at compile time.
 var _ Sender = (*bot.Client)(nil)

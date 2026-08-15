@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -59,33 +60,81 @@ func (a *API) issueSession(w http.ResponseWriter, r *http.Request, user *auth.Te
 	return token, nil
 }
 
+func (a *API) logAuthReq(r *http.Request, stage string) {
+	log.Printf("auth %s ip=%s host=%s origin=%q referer=%q xf-proto=%q xf-host=%q ua=%q",
+		stage,
+		clientKey(r),
+		r.Host,
+		r.Header.Get("Origin"),
+		r.Header.Get("Referer"),
+		r.Header.Get("X-Forwarded-Proto"),
+		r.Header.Get("X-Forwarded-Host"),
+		r.UserAgent(),
+	)
+}
+
+func (a *API) handleAuthProbe(w http.ResponseWriter, r *http.Request) {
+	var body map[string]any
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	raw, _ := json.Marshal(body)
+	a.logAuthReq(r, "probe")
+	log.Printf("auth probe client=%s", raw)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
 func (a *API) handleAuthTelegram(w http.ResponseWriter, r *http.Request) {
 	if !authLimiter.Allow("tg:" + clientKey(r)) {
 		writeError(w, http.StatusTooManyRequests, "too many attempts")
 		return
 	}
 	var body struct {
-		InitData string          `json:"init_data"`
-		Widget   json.RawMessage `json:"widget"`
+		InitData  string          `json:"init_data"`
+		LinkToken string          `json:"link_token"`
+		Widget    json.RawMessage `json:"widget"`
+		Probe     map[string]any  `json:"probe"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		a.logAuthReq(r, "telegram-bad-json")
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
+	}
+
+	a.logAuthReq(r, "telegram")
+	if len(body.Probe) > 0 {
+		raw, _ := json.Marshal(body.Probe)
+		log.Printf("auth telegram probe=%s", raw)
 	}
 
 	maxAge := auth.AuthMaxAge()
 	var user *auth.TelegramUser
 	var err error
+	method := "none"
 	switch {
+	case strings.TrimSpace(body.LinkToken) != "":
+		method = "link_token"
+		log.Printf("auth telegram method=link_token %s bot=%s",
+			auth.LinkTokenSummary(body.LinkToken), auth.TokenFingerprint(a.BotToken))
+		user, err = auth.ParseLinkToken(body.LinkToken)
 	case strings.TrimSpace(body.InitData) != "":
+		method = "init_data"
+		log.Printf("auth telegram method=init_data %s bot=%s max_age=%s",
+			auth.InitDataSummary(body.InitData), auth.TokenFingerprint(a.BotToken), maxAge)
 		user, err = auth.ValidateInitData(body.InitData, a.BotToken, maxAge)
 	case len(body.Widget) > 0 && string(body.Widget) != "null":
+		method = "widget"
+		log.Printf("auth telegram method=widget payload_len=%d bot=%s",
+			len(body.Widget), auth.TokenFingerprint(a.BotToken))
 		user, err = auth.ValidateLoginWidgetJSON(body.Widget, a.BotToken, maxAge)
 	default:
-		writeError(w, http.StatusBadRequest, "init_data or widget required")
+		log.Printf("auth telegram method=none (missing credentials)")
+		writeError(w, http.StatusBadRequest, "init_data, link_token, or widget required")
 		return
 	}
 	if err != nil {
+		log.Printf("auth telegram FAIL method=%s err=%v", method, err)
 		if errors.Is(err, auth.ErrExpiredInitData) {
 			writeError(w, http.StatusUnauthorized, "telegram login expired")
 			return
@@ -93,6 +142,8 @@ func (a *API) handleAuthTelegram(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid telegram auth")
 		return
 	}
+
+	log.Printf("auth telegram OK method=%s telegram_id=%d username=%s", method, user.ID, user.Username)
 
 	token, err := a.issueSession(w, r, user)
 	if err != nil {

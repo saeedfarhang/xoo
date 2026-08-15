@@ -629,6 +629,228 @@
   padding: 0.15rem 0 0.5rem;
 }
 
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.shell[data-view="note"] {
+  height: 100dvh;
+  height: 100svh;
+  max-height: 100dvh;
+  overflow: hidden;
+  padding-bottom: var(--kb, 0px);
+}
+
+.shell[data-view="note"] .main {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding-bottom: 0.5rem;
+}
+
+.noteSearchWrap {
+  display: block;
+}
+
+.noteSearch {
+  width: 100%;
+  border: none;
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 12px;
+  padding: 0.7rem 0.95rem;
+  min-height: 44px;
+  outline: none;
+}
+
+.noteSearch::placeholder {
+  color: var(--text-muted);
+}
+
+.noteSearch:focus {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--highlight) 35%, transparent);
+}
+
+.noteEmptySearch {
+  margin: 1.5rem 0 0;
+  color: var(--text-muted);
+  text-align: center;
+  font-size: 0.95rem;
+}
+
+.noteList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--border);
+}
+
+.noteListItem {
+  animation: riseIn 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.noteRow {
+  display: block;
+  width: 100%;
+  text-align: start;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: inherit;
+  padding: 0.9rem 0.15rem;
+  cursor: pointer;
+  min-height: 64px;
+}
+
+.noteRow:hover {
+  background: color-mix(in srgb, var(--highlight) 6%, transparent);
+}
+
+.noteRow:active {
+  background: color-mix(in srgb, var(--highlight) 10%, transparent);
+}
+
+.noteRowTop {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacer-2);
+  margin-bottom: 0.25rem;
+}
+
+.notePreviewLine {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.88rem;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.fabText {
+  display: none;
+}
+
+.notePad {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 0.55rem;
+  animation: riseIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.noteChrome {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+
+.noteTitle {
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: clamp(1.35rem, 4.5vw, 1.85rem);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  padding: 0.1rem 0;
+  width: 100%;
+  outline: none;
+}
+
+.noteTitle::placeholder {
+  color: color-mix(in srgb, var(--text-muted) 70%, transparent);
+  font-weight: 600;
+}
+
+.noteTools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.noteStatus {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  min-height: 1em;
+}
+
+.noteRead {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 0.25rem 0.15rem 1.25rem;
+  max-width: 40rem;
+}
+
+.notePad[data-mode="preview"] .noteTitle {
+  pointer-events: none;
+}
+
+.noteFooter {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding-top: 0.15rem;
+}
+
+@media (min-width: 420px) {
+  .fabText {
+    display: inline;
+  }
+}
+
+@media (min-width: 720px) {
+  .noteList {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 0.75rem;
+    border: none;
+  }
+
+  .noteRow {
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 1rem 1.05rem;
+    min-height: 8.75rem;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    background: color-mix(in srgb, var(--bg-elevated) 88%, transparent);
+  }
+
+  .noteRow:hover {
+    border-color: color-mix(in srgb, var(--highlight) 40%, var(--border));
+    background: var(--bg-elevated);
+  }
+
+  .notePreviewLine {
+    -webkit-line-clamp: 4;
+    flex: 1;
+  }
+}
+
+@media (min-width: 880px) {
+  .notePad {
+    max-width: 1100px;
+    width: 100%;
+    margin-inline: auto;
+  }
+}
+
 .input {
   border: 1px solid var(--border);
   background: var(--bg-elevated);
@@ -1344,6 +1566,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .listItemWrap,
+  .noteListItem,
   .empty,
   .fab,
   .editor,

@@ -41,7 +41,8 @@ func AuthMaxAge() time.Duration {
 	return 24 * time.Hour
 }
 
-// parseTelegramQuery parses initData without treating '+' as space (url.ParseQuery does).
+// parseTelegramQuery parses initData. QueryUnescape does not treat '+' as space;
+// ParseQuery does — Telegram clients use both encodings.
 func parseTelegramQuery(raw string) (map[string]string, error) {
 	raw = strings.TrimSpace(raw)
 	raw = strings.TrimPrefix(raw, "?")
@@ -65,6 +66,38 @@ func parseTelegramQuery(raw string) (map[string]string, error) {
 		out[k] = v
 	}
 	return out, nil
+}
+
+func parseTelegramQueryCandidates(raw string) ([]map[string]string, error) {
+	primary, err := parseTelegramQuery(raw)
+	if err != nil {
+		return nil, err
+	}
+	out := []map[string]string{primary}
+	if parsed, err := url.ParseQuery(raw); err == nil {
+		alt := make(map[string]string, len(parsed))
+		for k, vs := range parsed {
+			if len(vs) > 0 {
+				alt[k] = vs[0]
+			}
+		}
+		if !mapsEqual(primary, alt) {
+			out = append(out, alt)
+		}
+	}
+	return out, nil
+}
+
+func mapsEqual(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if b[k] != v {
+			return false
+		}
+	}
+	return true
 }
 
 func checkAuthDate(authDateStr string, maxAge time.Duration) error {
@@ -116,6 +149,16 @@ func hmacHexEqual(secret []byte, data, hash string) bool {
 	return hmac.Equal([]byte(expected), []byte(got))
 }
 
+func initDataHashOK(values map[string]string, botToken, hash string) bool {
+	secret := webAppSecret(botToken)
+	// First-party HMAC uses every field except hash (signature stays in the check string).
+	if hmacHexEqual(secret, dataCheckString(values, map[string]bool{"hash": true}), hash) {
+		return true
+	}
+	// Older clients / some docs omit signature from the HMAC input.
+	return hmacHexEqual(secret, dataCheckString(values, map[string]bool{"hash": true, "signature": true}), hash)
+}
+
 // ValidateInitData verifies Telegram WebApp initData per
 // https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
 func ValidateInitData(initData, botToken string, maxAge time.Duration) (*TelegramUser, error) {
@@ -126,17 +169,22 @@ func ValidateInitData(initData, botToken string, maxAge time.Duration) (*Telegra
 	if botToken == "" {
 		return nil, ErrInvalidInitData
 	}
-	values, err := parseTelegramQuery(initData)
+	candidates, err := parseTelegramQueryCandidates(initData)
 	if err != nil {
 		return nil, err
 	}
-	hash := values["hash"]
-	if hash == "" {
-		return nil, ErrInvalidInitData
+	var values map[string]string
+	for _, cand := range candidates {
+		hash := cand["hash"]
+		if hash == "" {
+			continue
+		}
+		if initDataHashOK(cand, botToken, hash) {
+			values = cand
+			break
+		}
 	}
-	// hash is never part of the check string; signature is a separate Telegram pubkey sig.
-	check := dataCheckString(values, map[string]bool{"hash": true, "signature": true})
-	if !hmacHexEqual(webAppSecret(botToken), check, hash) {
+	if values == nil {
 		return nil, ErrInvalidInitData
 	}
 	if err := checkAuthDate(values["auth_date"], maxAge); err != nil {

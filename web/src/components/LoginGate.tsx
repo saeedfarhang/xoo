@@ -11,11 +11,13 @@ import {
   authDev,
   authLogin,
   authTelegramInitData,
+  authTelegramLink,
   authTelegramWidget,
   clearSessionToken,
   getSessionToken,
   type Me,
   type TelegramWidgetPayload,
+  reportAuthProbe,
 } from "@/lib/api";
 import { getWebApp } from "@/lib/telegram";
 import styles from "./LoginGate.module.css";
@@ -43,6 +45,78 @@ async function waitForInitData(timeoutMs = 1500): Promise<string> {
   return getWebApp()?.initData || "";
 }
 
+function peekLinkToken(): string {
+  if (typeof window === "undefined") return "";
+  const fromQuery = new URLSearchParams(window.location.search).get("tg_auth");
+  if (fromQuery) return fromQuery;
+  const hash = window.location.hash.startsWith("#")
+    ? window.location.hash.slice(1)
+    : window.location.hash;
+  if (hash.includes("=")) {
+    const fromHash = new URLSearchParams(hash).get("tg_auth");
+    if (fromHash) return fromHash;
+  }
+  return "";
+}
+
+function clearLinkToken() {
+  if (typeof window === "undefined") return;
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has("tg_auth")) return;
+  url.searchParams.delete("tg_auth");
+  const next = `${url.pathname}${url.search}${url.hash}`;
+  window.history.replaceState({}, "", next);
+}
+
+function collectAuthProbe(): Record<string, unknown> {
+  if (typeof window === "undefined") return {};
+  const href = window.location.href;
+  const url = new URL(href);
+  const searchKeys = Array.from(url.searchParams.keys());
+  const search: Record<string, string> = {};
+  url.searchParams.forEach((v, k) => {
+    search[k] = k === "tg_auth" ? `${v.slice(0, 8)}…(len=${v.length})` : v;
+  });
+  const hash = window.location.hash || "";
+  let hashKeys: string[] = [];
+  const hashParams: Record<string, string> = {};
+  if (hash.includes("=")) {
+    const hp = new URLSearchParams(hash.replace(/^#/, ""));
+    hashKeys = Array.from(hp.keys());
+    hp.forEach((v, k) => {
+      hashParams[k] = k === "tg_auth" ? `${v.slice(0, 8)}…(len=${v.length})` : v;
+    });
+  }
+  const wa = getWebApp();
+  const initData = wa?.initData || "";
+  const initKeys = initData
+    ? Array.from(new URLSearchParams(initData).keys())
+    : [];
+  const unsafe = wa?.initDataUnsafe;
+  const tgAuth = peekLinkToken();
+  return {
+    href: href.replace(/tg_auth=[^&#]*/g, "tg_auth=REDACTED"),
+    origin: window.location.origin,
+    pathname: window.location.pathname,
+    search_keys: searchKeys,
+    search,
+    hash_len: hash.length,
+    hash_keys: hashKeys,
+    hash_params: hashParams,
+    has_tg_auth: Boolean(tgAuth),
+    tg_auth_len: tgAuth.length,
+    has_webapp: Boolean(wa),
+    webapp_platform: wa?.platform || "",
+    webapp_version: wa?.version || "",
+    init_data_len: initData.length,
+    init_data_keys: initKeys,
+    start_param: unsafe?.start_param || "",
+    unsafe_auth_date: unsafe?.auth_date || 0,
+    unsafe_user_id: unsafe?.user?.id || 0,
+    api_url: process.env.NEXT_PUBLIC_API_URL || "",
+  };
+}
+
 export function LoginGate({ onAuthed }: Props) {
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -63,16 +137,29 @@ export function LoginGate({ onAuthed }: Props) {
     (async () => {
       setError(null);
       try {
+        const probe = collectAuthProbe();
+        void reportAuthProbe({ stage: "login-start", ...probe });
+        const linkToken = peekLinkToken();
+        if (linkToken) {
+          const res = await authTelegramLink(linkToken, probe);
+          clearLinkToken();
+          if (!cancelled) finish(res.user);
+          return;
+        }
         if (getSessionToken()) {
           if (!cancelled) finish();
           return;
         }
         const initData = await waitForInitData();
         if (initData) {
-          const res = await authTelegramInitData(initData);
+          const res = await authTelegramInitData(initData, {
+            ...probe,
+            init_data_len: initData.length,
+          });
           if (!cancelled) finish(res.user);
           return;
         }
+        void reportAuthProbe({ stage: "login-no-credentials", ...probe });
         if (DEV_MODE) {
           const res = await authDev();
           if (!cancelled) finish(res.user);

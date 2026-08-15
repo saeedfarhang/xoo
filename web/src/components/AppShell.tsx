@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -24,6 +25,7 @@ import {
 import { AccountSettings } from "@/components/AccountSettings";
 import { ActionSheet } from "@/components/ActionSheet";
 import { LoginGate } from "@/components/LoginGate";
+import { MarkdownEditor, type MarkdownEditorHandle } from "@/components/MarkdownEditor";
 import { MarkdownBody, markdownPreview } from "@/components/MarkdownBody";
 import {
   applyTelegramChrome,
@@ -55,6 +57,31 @@ type View =
   | { kind: "list" }
   | { kind: "note"; id: string | "new" }
   | { kind: "checklist"; id: string | "new" };
+
+function useKeyboardInset() {
+  useEffect(() => {
+    const root = document.documentElement;
+    const apply = () => {
+      const vv = window.visualViewport;
+      if (!vv) {
+        root.style.setProperty("--kb", "0px");
+        return;
+      }
+      const inset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      root.style.setProperty("--kb", `${Math.round(inset)}px`);
+    };
+    apply();
+    window.visualViewport?.addEventListener("resize", apply);
+    window.visualViewport?.addEventListener("scroll", apply);
+    window.addEventListener("resize", apply);
+    return () => {
+      window.visualViewport?.removeEventListener("resize", apply);
+      window.visualViewport?.removeEventListener("scroll", apply);
+      window.removeEventListener("resize", apply);
+      root.style.setProperty("--kb", "0px");
+    };
+  }, []);
+}
 
 function formatRelative(iso: string): string {
   const date = new Date(iso);
@@ -437,6 +464,15 @@ export function AppShell() {
   }, []);
 
   useEffect(() => {
+    const hasLink =
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).has("tg_auth");
+    if (hasLink) {
+      setAuthed(false);
+      setLoading(false);
+      setAuthChecked(true);
+      return;
+    }
     if (getSessionToken() || process.env.NEXT_PUBLIC_DEV_MODE === "true") {
       void refresh();
     } else {
@@ -681,7 +717,26 @@ export function AppShell() {
         {!loading && view.kind === "note" ? (
           <NoteEditor
             id={view.id}
-            onBack={leaveEditor}
+            onCreated={(note) => {
+              setNotes((prev) => [note, ...prev.filter((n) => n.id !== note.id)]);
+              setView({ kind: "note", id: note.id });
+            }}
+            onSynced={(note) => {
+              setNotes((prev) => [note, ...prev.filter((n) => n.id !== note.id)]);
+            }}
+            onBack={(note) => {
+              if (note) {
+                setNotes((prev) => [
+                  note,
+                  ...prev.filter((n) => n.id !== note.id),
+                ]);
+              }
+              setView({ kind: "list" });
+            }}
+            onDeleted={(noteId) => {
+              setNotes((prev) => prev.filter((n) => n.id !== noteId));
+              setView({ kind: "list" });
+            }}
             onCancel={goList}
             registerBack={(fn) => {
               editorBackRef.current = fn;
@@ -714,6 +769,16 @@ function NotesList({
   onCreate: () => void;
   onOpen: (id: string) => void;
 }) {
+  const [query, setQuery] = useState("");
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return notes;
+    return notes.filter(
+      (n) =>
+        n.title.toLowerCase().includes(q) || n.body.toLowerCase().includes(q),
+    );
+  }, [notes, query]);
+
   return (
     <section className={styles.section}>
       <div className={styles.toolbar}>
@@ -724,35 +789,53 @@ function NotesList({
         </h2>
       </div>
 
+      {notes.length > 0 ? (
+        <label className={styles.noteSearchWrap}>
+          <span className={styles.srOnly}>Search notes</span>
+          <input
+            type="search"
+            className={styles.noteSearch}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search"
+            enterKeyHint="search"
+          />
+        </label>
+      ) : null}
+
       {notes.length === 0 ? (
         <EmptyState
-          title="No notes yet"
-          body="Capture a thought — it stays with your Telegram account."
+          title="Nothing here yet"
+          body="A quiet place for thoughts. They stay with your Telegram account."
           actionLabel="New note"
           onAction={onCreate}
         />
+      ) : filtered.length === 0 ? (
+        <p className={styles.noteEmptySearch}>No notes match “{query.trim()}”.</p>
       ) : (
-        <ul className={styles.list}>
-          {notes.map((n, i) => {
-            const preview = markdownPreview(n.body);
+        <ul className={styles.noteList}>
+          {filtered.map((n, i) => {
+            const preview = markdownPreview(n.body, 140);
             return (
               <li
                 key={n.id}
-                className={styles.listItemWrap}
-                style={{ animationDelay: `${Math.min(i, 8) * 30}ms` }}
+                className={styles.noteListItem}
+                style={{ animationDelay: `${Math.min(i, 8) * 24}ms` }}
               >
                 <button
                   type="button"
-                  className={styles.listItem}
+                  className={styles.noteRow}
                   onClick={() => onOpen(n.id)}
                 >
-                  <div className={styles.listItemTop}>
+                  <div className={styles.noteRowTop}>
                     <p className={styles.listTitle}>{n.title || "Untitled"}</p>
                     <time className={styles.listTime} dateTime={n.updated_at}>
                       {formatRelative(n.updated_at)}
                     </time>
                   </div>
-                  <p className={styles.listMeta}>{preview || "Empty note"}</p>
+                  <p className={styles.notePreviewLine}>
+                    {preview || "Empty"}
+                  </p>
                 </button>
               </li>
             );
@@ -768,7 +851,7 @@ function NotesList({
           aria-label="New note"
         >
           <PlusIcon />
-          <span>New note</span>
+          <span className={styles.fabText}>New note</span>
         </button>
       ) : null}
     </section>
@@ -1103,15 +1186,22 @@ function ListSkeleton() {
 
 function NoteEditor({
   id,
+  onCreated,
+  onSynced,
   onBack,
   onCancel,
+  onDeleted,
   registerBack,
 }: {
   id: string | "new";
-  onBack: () => Promise<void>;
+  onCreated: (note: Note) => void;
+  onSynced: (note: Note) => void;
+  onBack: (note: Note | null) => void;
   onCancel: () => void;
+  onDeleted: (id: string) => void;
   registerBack: (fn: (() => void) | null) => void;
 }) {
+  useKeyboardInset();
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [mode, setMode] = useState<"write" | "preview">("write");
@@ -1120,85 +1210,170 @@ function NoteEditor({
   const [loading, setLoading] = useState(id !== "new");
   const [error, setError] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
-  const [discardOpen, setDiscardOpen] = useState(false);
+  const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">(
+    "idle",
+  );
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const titleRef = useRef<HTMLInputElement>(null);
+  const titleInputRef = useRef<HTMLInputElement>(null);
+  const bodyRef = useRef<MarkdownEditorHandle>(null);
   const initial = useRef({ title: "", body: "" });
   const dirtyRef = useRef(false);
   const noteIdRef = useRef(noteId);
+  const titleVal = useRef(title);
+  const bodyVal = useRef(body);
+  const saveTimer = useRef<number | null>(null);
+  const persistLock = useRef<Promise<Note | null>>(Promise.resolve(null));
+  const latestNote = useRef<Note | null>(null);
+  const createdNotified = useRef(false);
 
   useEffect(() => {
     dirtyRef.current = dirty;
   }, [dirty]);
-
   useEffect(() => {
     noteIdRef.current = noteId;
   }, [noteId]);
+  useEffect(() => {
+    titleVal.current = title;
+  }, [title]);
+  useEffect(() => {
+    bodyVal.current = body;
+  }, [body]);
+
+  const persist = useCallback(async (): Promise<Note | null> => {
+    persistLock.current = persistLock.current.then(async () => {
+      const nextTitle = titleVal.current;
+      const nextBody = bodyVal.current;
+      const empty = !nextTitle.trim() && !nextBody.trim();
+      if (empty && !noteIdRef.current) return null;
+      if (
+        noteIdRef.current &&
+        nextTitle === initial.current.title &&
+        nextBody === initial.current.body
+      ) {
+        return latestNote.current;
+      }
+      setSaving(true);
+      setStatus("saving");
+      setError(null);
+      try {
+        let n: Note;
+        if (!noteIdRef.current) {
+          n = await client.createNote(nextTitle || "Untitled", nextBody);
+          setNoteId(n.id);
+          noteIdRef.current = n.id;
+          if (!createdNotified.current) {
+            createdNotified.current = true;
+            onCreated(n);
+          }
+        } else {
+          n = await client.updateNote(
+            noteIdRef.current,
+            nextTitle || "Untitled",
+            nextBody,
+          );
+          onSynced(n);
+        }
+        latestNote.current = n;
+        initial.current = { title: nextTitle, body: nextBody };
+        setDirty(false);
+        dirtyRef.current = false;
+        setStatus("saved");
+        return n;
+      } catch (e) {
+        setStatus("error");
+        setError(e instanceof Error ? e.message : "Save failed");
+        hapticNotify("error");
+        return latestNote.current;
+      } finally {
+        setSaving(false);
+      }
+    });
+    return persistLock.current;
+  }, [onCreated, onSynced]);
+
+  const scheduleSave = useCallback(() => {
+    if (saveTimer.current) window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => {
+      void persist();
+    }, 650);
+  }, [persist]);
 
   useEffect(() => {
     if (id === "new") {
-      const t = window.setTimeout(() => titleRef.current?.focus(), 80);
+      const t = window.setTimeout(() => titleInputRef.current?.focus(), 60);
       return () => window.clearTimeout(t);
     }
+    if (noteIdRef.current === id && !loading) return;
     void (async () => {
       try {
         const n = await client.getNote(id);
         setTitle(n.title);
         setBody(n.body);
         setNoteId(n.id);
+        latestNote.current = n;
         initial.current = { title: n.title, body: n.body };
         setMode("preview");
+        setStatus("saved");
       } catch (e) {
         setError(e instanceof Error ? e.message : "Failed to load note");
       } finally {
         setLoading(false);
       }
     })();
-  }, [id]);
+  }, [id, loading]);
 
-  const handleBack = useCallback(() => {
-    if (dirtyRef.current) {
-      setDiscardOpen(true);
-      return;
-    }
-    if (!noteIdRef.current) {
+  const leave = useCallback(async () => {
+    if (saveTimer.current) window.clearTimeout(saveTimer.current);
+    const empty = !titleVal.current.trim() && !bodyVal.current.trim();
+    if (!noteIdRef.current && empty) {
       onCancel();
       return;
     }
-    void onBack();
-  }, [onBack, onCancel]);
+    const n = await persist();
+    onBack(n);
+  }, [onBack, onCancel, persist]);
+
+  const handleBack = useCallback(() => {
+    void leave();
+  }, [leave]);
 
   useEffect(() => {
     registerBack(handleBack);
     return () => registerBack(null);
   }, [handleBack, registerBack]);
 
-  const markDirty = (nextTitle: string, nextBody: string) => {
-    setDirty(
-      nextTitle !== initial.current.title || nextBody !== initial.current.body,
-    );
-  };
-
-  const save = async () => {
-    setSaving(true);
-    setError(null);
-    try {
-      if (!noteId) {
-        const n = await client.createNote(title || "Untitled", body);
-        setNoteId(n.id);
-      } else {
-        await client.updateNote(noteId, title || "Untitled", body);
+  useEffect(() => {
+    const flush = () => {
+      if (dirtyRef.current) void persist();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (saveTimer.current) window.clearTimeout(saveTimer.current);
+        void persist();
       }
-      hapticNotify("success");
-      await onBack();
-    } catch (e) {
-      hapticNotify("error");
-      setError(e instanceof Error ? e.message : "Save failed");
-      setSaving(false);
-    }
+    };
+    document.addEventListener("visibilitychange", flush);
+    window.addEventListener("pagehide", flush);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("visibilitychange", flush);
+      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("keydown", onKey);
+      if (saveTimer.current) window.clearTimeout(saveTimer.current);
+    };
+  }, [persist]);
+
+  const markDirty = (nextTitle: string, nextBody: string) => {
+    const isDirty =
+      nextTitle !== initial.current.title || nextBody !== initial.current.body;
+    setDirty(isDirty);
+    dirtyRef.current = isDirty;
+    if (isDirty) scheduleSave();
   };
 
   const remove = async () => {
+    if (saveTimer.current) window.clearTimeout(saveTimer.current);
     if (!noteId) {
       onCancel();
       return;
@@ -1208,7 +1383,7 @@ function NoteEditor({
     try {
       await client.deleteNote(noteId);
       hapticNotify("success");
-      await onBack();
+      onDeleted(noteId);
     } catch (e) {
       hapticNotify("error");
       setError(e instanceof Error ? e.message : "Delete failed");
@@ -1220,79 +1395,95 @@ function NoteEditor({
     return <ListSkeleton />;
   }
 
+  const statusLabel =
+    status === "saving" || saving
+      ? "Saving…"
+      : status === "saved" && !dirty
+        ? "Saved"
+        : dirty
+          ? "Editing"
+          : "";
+
   return (
-    <div className={styles.editor}>
+    <div className={styles.notePad} data-mode={mode}>
       {error ? (
         <p className={styles.error} role="alert">
           {error}
         </p>
       ) : null}
 
-      <div className={styles.field}>
+      <div className={styles.noteChrome}>
         <input
-          ref={titleRef}
+          ref={titleInputRef}
           id="note-title"
-          className={styles.titleInput}
+          className={styles.noteTitle}
           value={title}
           onChange={(e) => {
             setTitle(e.target.value);
             markDirty(e.target.value, body);
           }}
-          placeholder="Untitled"
-          aria-label="Note title"
-        />
-      </div>
-
-      <div className={styles.mdMode} role="tablist" aria-label="Note mode">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === "write"}
-          className={`${styles.mdModeBtn} ${mode === "write" ? styles.mdModeBtnActive : ""}`}
-          onClick={() => {
-            hapticSelect();
-            setMode("write");
-          }}
-        >
-          Write
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === "preview"}
-          className={`${styles.mdModeBtn} ${mode === "preview" ? styles.mdModeBtnActive : ""}`}
-          onClick={() => {
-            hapticSelect();
-            setMode("preview");
-          }}
-        >
-          Preview
-        </button>
-      </div>
-
-      <div className={`${styles.field} ${styles.fieldGrow}`}>
-        {mode === "write" ? (
-          <textarea
-            id="note-body"
-            className={styles.bodyArea}
-            value={body}
-            onChange={(e) => {
-              setBody(e.target.value);
-              markDirty(title, e.target.value);
-            }}
-            placeholder={
-              "Write Markdown…\n\n# Heading\n- list item\n**bold** and _italic_"
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              bodyRef.current?.focus();
             }
-            aria-label="Note body"
-          />
-        ) : (
-          <div className={styles.mdPreview} aria-label="Markdown preview">
-            <MarkdownBody source={body} />
+          }}
+          placeholder="Title"
+          aria-label="Note title"
+          enterKeyHint="next"
+          readOnly={mode === "preview"}
+        />
+        <div className={styles.noteTools}>
+          <span className={styles.noteStatus} aria-live="polite">
+            {statusLabel}
+          </span>
+          <div className={styles.mdMode} role="tablist" aria-label="Note mode">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "write"}
+              className={`${styles.mdModeBtn} ${mode === "write" ? styles.mdModeBtnActive : ""}`}
+              onClick={() => {
+                hapticSelect();
+                setMode("write");
+                window.setTimeout(() => bodyRef.current?.focus(), 40);
+              }}
+            >
+              Edit
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "preview"}
+              className={`${styles.mdModeBtn} ${mode === "preview" ? styles.mdModeBtnActive : ""}`}
+              onClick={() => {
+                hapticSelect();
+                setMode("preview");
+              }}
+            >
+              Read
+            </button>
           </div>
-        )}
+        </div>
       </div>
 
-      <div className={styles.editorBar}>
+      {mode === "write" ? (
+        <MarkdownEditor
+          ref={bodyRef}
+          value={body}
+          onChange={(next) => {
+            setBody(next);
+            markDirty(title, next);
+          }}
+          placeholder="Start writing — use the bar for headings, lists, and emphasis."
+        />
+      ) : (
+        <div className={styles.noteRead} aria-label="Reading note">
+          <MarkdownBody source={body} />
+        </div>
+      )}
+
+      <div className={styles.noteFooter}>
         <button
           type="button"
           className={styles.dangerGhost}
@@ -1304,34 +1495,7 @@ function NoteEditor({
         >
           {noteId ? "Delete" : "Discard"}
         </button>
-        <div className={styles.editorBarRight}>
-          {dirty || !noteId ? (
-            <span className={styles.saveHint}>Unsaved</span>
-          ) : (
-            <span className={styles.saveHintMuted}>Saved</span>
-          )}
-          <button
-            type="button"
-            className={styles.primaryBtn}
-            disabled={saving || (!dirty && !!noteId)}
-            onClick={() => void save()}
-          >
-            {saving ? "Saving…" : "Save"}
-          </button>
-        </div>
       </div>
-      <ActionSheet
-        open={discardOpen}
-        title="Discard changes?"
-        message="Unsaved edits will be lost."
-        actions={[{ id: "discard", label: "Discard", danger: true }]}
-        onClose={() => setDiscardOpen(false)}
-        onPick={() => {
-          setDiscardOpen(false);
-          if (!noteIdRef.current) onCancel();
-          else void onBack();
-        }}
-      />
       <ActionSheet
         open={deleteOpen}
         title="Delete this note?"
@@ -1513,6 +1677,7 @@ function ChecklistEditor({
     setError(null);
     try {
       const current = await ensureList();
+      const timed = Boolean(newItemTime);
       const item = await client.addItem(current.id, {
         text,
         due_time: newItemTime || undefined,
@@ -1520,8 +1685,23 @@ function ChecklistEditor({
         clear_due_time: !newItemTime,
         apply_scope: applyScope,
       });
-      const refreshed = await client.getChecklist(current.id);
-      applyList(refreshed);
+      if (timed) {
+        const offsets =
+          notifyOffsets.length > 0 ? notifyOffsets : (["at_due"] as NotifyOffset[]);
+        if (!dueDate) setDueDate(localToday());
+        setNotifyEnabled(true);
+        setNotifyOffsets(offsets);
+        const updated = await client.updateChecklist(current.id, {
+          ...buildMetaInput(),
+          due_date: dueDate || localToday(),
+          notify_enabled: true,
+          notify_offsets: offsets,
+        });
+        applyList(updated);
+      } else {
+        const refreshed = await client.getChecklist(current.id);
+        applyList(refreshed);
+      }
       setItems((prev) => {
         if (prev.some((i) => i.id === item.id)) return prev;
         return [...prev, item];
@@ -1996,11 +2176,31 @@ function ChecklistEditor({
               type="checkbox"
               checked={notifyEnabled}
               onChange={(e) => {
-                setNotifyEnabled(e.target.checked);
-                setMetaDirty(true);
-                if (e.target.checked && notifyOffsets.length === 0) {
+                const on = e.target.checked;
+                const offsets =
+                  on && notifyOffsets.length === 0
+                    ? (["at_due"] as NotifyOffset[])
+                    : notifyOffsets;
+                setNotifyEnabled(on);
+                if (on && notifyOffsets.length === 0) {
                   setNotifyOffsets(["at_due"]);
                 }
+                setMetaDirty(true);
+                void (async () => {
+                  try {
+                    const current = await ensureList();
+                    const c = await client.updateChecklist(current.id, {
+                      ...buildMetaInput(),
+                      notify_enabled: on,
+                      notify_offsets: on ? offsets : [],
+                    });
+                    applyList(c);
+                  } catch (err) {
+                    setError(
+                      err instanceof Error ? err.message : "Save failed",
+                    );
+                  }
+                })();
               }}
             />
             <span>Notify me on Telegram</span>
@@ -2039,6 +2239,7 @@ function ChecklistEditor({
               <p className={styles.scheduleHint}>
                 Uses this list&apos;s date and each item&apos;s time. Lists
                 without item times notify at 09:00. Done items are skipped.
+                Open @biblique_bbot with /start once so Telegram can DM you.
               </p>
             </>
           ) : null}
