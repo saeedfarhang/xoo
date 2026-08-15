@@ -4,7 +4,7 @@ import { TelegramProvider } from "@/components/TelegramProvider";
 import "@/styles/xooshe.css";
 
 export const metadata: Metadata = {
-  title: "Xoo",
+  title: "Biblique",
   description: "Notes and checklists in Telegram",
 };
 

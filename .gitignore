@@ -7,7 +7,9 @@
 **/data/
 *.db
 
-# Env
+nginx/certs/*.pem
+nginx/certs/*.key
+nginx/certs/*.crt
 .env
 .env.*
 !.env.example

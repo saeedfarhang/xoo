@@ -19,12 +19,24 @@ func main() {
 	_ = godotenv.Load("../.env")
 
 	addr := getenv("API_ADDR", ":8080")
-	dbPath := getenv("DATABASE_PATH", "./data/xoo.db")
-	botToken := os.Getenv("BOT_TOKEN")
+	dbURL := os.Getenv("DATABASE_URL")
+	botToken := strings.TrimSpace(strings.TrimPrefix(os.Getenv("BOT_TOKEN"), "bot "))
 	webAppURL := os.Getenv("WEBAPP_URL")
 	cors := getenv("CORS_ORIGIN", "http://localhost:3000")
 	devMode := strings.EqualFold(os.Getenv("DEV_MODE"), "true") || strings.EqualFold(os.Getenv("DEV_MODE"), "1")
+	authSecret := os.Getenv("AUTH_SECRET")
 
+	if dbURL == "" {
+		log.Fatal("DATABASE_URL is required (e.g. postgres://xoo:xoo@localhost:5432/xoo?sslmode=disable)")
+	}
+	if authSecret == "" {
+		if devMode {
+			_ = os.Setenv("AUTH_SECRET", "dev-auth-secret-change-me")
+			log.Printf("AUTH_SECRET unset; using insecure dev default")
+		} else {
+			log.Fatal("AUTH_SECRET is required")
+		}
+	}
 	if botToken == "" && !devMode {
 		log.Fatal("BOT_TOKEN is required (or set DEV_MODE=true for local UI testing)")
 	}
@@ -32,7 +44,7 @@ func main() {
 		botToken = "dev-token"
 	}
 
-	store, err := db.Open(dbPath)
+	store, err := db.Open(dbURL)
 	if err != nil {
 		log.Fatalf("open db: %v", err)
 	}
@@ -64,7 +76,15 @@ func main() {
 	}
 
 	log.Printf("api listening on %s (dev_mode=%v)", addr, devMode)
-	if err := http.ListenAndServe(addr, api.Router()); err != nil {
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           api.Router(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       90 * time.Second,
+	}
+	if err := srv.ListenAndServe(); err != nil {
 		log.Fatal(err)
 	}
 }

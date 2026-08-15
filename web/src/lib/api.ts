@@ -7,7 +7,14 @@ export type Note = {
   updated_at: string;
 };
 
-export type RepeatRule = "none" | "daily" | "weekly" | "weekdays";
+export type RepeatRule = "none" | "daily" | "weekly" | "monthly" | "weekdays";
+
+export type ApplyScope = "this" | "future" | "series";
+
+export type SeriesMember = {
+  id: string;
+  occurrence_date: string;
+};
 
 export type ChecklistItem = {
   id: string;
@@ -36,10 +43,13 @@ export type Checklist = {
   repeat_rule: RepeatRule;
   repeat_weekdays?: number[];
   repeat_horizon: number;
+  repeat_until?: string | null;
   notify_enabled: boolean;
   notify_offsets?: NotifyOffset[];
   notify_tz: string;
   items?: ChecklistItem[];
+  skipped_dates?: string[];
+  series_members?: SeriesMember[];
   created_at: string;
   updated_at: string;
 };
@@ -56,6 +66,7 @@ export type ChecklistInput = {
   notify_enabled?: boolean;
   notify_offsets?: NotifyOffset[];
   notify_tz?: string;
+  apply_scope?: ApplyScope;
 };
 
 export type ItemInput = {
@@ -65,6 +76,30 @@ export type ItemInput = {
   due_time?: string | null;
   clear_due_date?: boolean;
   clear_due_time?: boolean;
+  apply_scope?: ApplyScope;
+};
+
+export type Me = {
+  id: number;
+  first_name: string;
+  username: string;
+  login_username?: string | null;
+  has_password: boolean;
+};
+
+export type AuthResponse = {
+  token: string;
+  user: Me;
+};
+
+export type TelegramWidgetPayload = {
+  id: number;
+  first_name: string;
+  last_name?: string;
+  username?: string;
+  photo_url?: string;
+  auth_date: number;
+  hash: string;
 };
 
 /** Same-origin proxy (see next.config.ts rewrites) unless overridden. */
@@ -73,6 +108,32 @@ const API_URL = (process.env.NEXT_PUBLIC_API_URL || "/backend").replace(
   "",
 );
 const DEV_MODE = process.env.NEXT_PUBLIC_DEV_MODE === "true";
+const TOKEN_KEY = "xoo_token";
+
+export function getSessionToken(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return localStorage.getItem(TOKEN_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function setSessionToken(token: string) {
+  try {
+    localStorage.setItem(TOKEN_KEY, token);
+  } catch {
+    /* ignore */
+  }
+}
+
+export function clearSessionToken() {
+  try {
+    localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    /* ignore */
+  }
+}
 
 function getInitData(): string {
   if (typeof window === "undefined") return "";
@@ -101,15 +162,28 @@ async function parseBody(res: Response): Promise<unknown> {
   }
 }
 
-async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function api<T>(
+  path: string,
+  options: RequestInit = {},
+  opts?: { auth?: boolean },
+): Promise<T> {
   const headers = new Headers(options.headers);
   headers.set("Content-Type", "application/json");
   headers.set("Accept", "application/json");
-  const initData = getInitData();
-  if (initData) {
-    headers.set("Authorization", `tma ${initData}`);
-  } else if (DEV_MODE) {
-    headers.set("X-Dev-User-Id", "1");
+
+  const needAuth = opts?.auth !== false;
+  if (needAuth) {
+    const token = getSessionToken();
+    if (token) {
+      headers.set("Authorization", `Bearer ${token}`);
+    } else {
+      const initData = getInitData();
+      if (initData) {
+        headers.set("Authorization", `tma ${initData}`);
+      } else if (DEV_MODE) {
+        headers.set("X-Dev-User-Id", "1");
+      }
+    }
   }
 
   let res: Response;
@@ -117,6 +191,7 @@ async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
     res = await fetch(`${API_URL}${path}`, {
       ...options,
       headers,
+      credentials: "include",
     });
   } catch {
     throw new Error(
@@ -129,6 +204,9 @@ async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const body = await parseBody(res);
 
   if (!res.ok) {
+    if (res.status === 401) {
+      clearSessionToken();
+    }
     const message =
       body &&
       typeof body === "object" &&
@@ -142,9 +220,66 @@ async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   return body as T;
 }
 
+async function storeAuth(res: AuthResponse): Promise<AuthResponse> {
+  if (res.token) setSessionToken(res.token);
+  return res;
+}
+
+export async function authTelegramInitData(initData: string) {
+  return storeAuth(
+    await api<AuthResponse>(
+      "/api/auth/telegram",
+      { method: "POST", body: JSON.stringify({ init_data: initData }) },
+      { auth: false },
+    ),
+  );
+}
+
+export async function authTelegramWidget(widget: TelegramWidgetPayload) {
+  return storeAuth(
+    await api<AuthResponse>(
+      "/api/auth/telegram",
+      { method: "POST", body: JSON.stringify({ widget }) },
+      { auth: false },
+    ),
+  );
+}
+
+export async function authLogin(username: string, password: string) {
+  return storeAuth(
+    await api<AuthResponse>(
+      "/api/auth/login",
+      { method: "POST", body: JSON.stringify({ username, password }) },
+      { auth: false },
+    ),
+  );
+}
+
+export async function authDev() {
+  return storeAuth(
+    await api<AuthResponse>("/api/auth/dev", { method: "POST" }, { auth: false }),
+  );
+}
+
+export async function authLogout() {
+  try {
+    await api("/api/auth/logout", { method: "POST" }, { auth: false });
+  } finally {
+    clearSessionToken();
+  }
+}
+
 export const client = {
-  me: () =>
-    api<{ id: number; first_name: string; username: string }>("/api/me"),
+  me: () => api<Me>("/api/me"),
+  setCredentials: (body: {
+    username: string;
+    password: string;
+    current_password?: string;
+  }) =>
+    api<Me>("/api/me/credentials", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
   listNotes: () => api<Note[]>("/api/notes"),
   getNote: (id: string) => api<Note>(`/api/notes/${id}`),
   createNote: (title: string, body = "") =>
@@ -171,12 +306,20 @@ export const client = {
       method: "PATCH",
       body: JSON.stringify(input),
     }),
-  deleteChecklist: (id: string) =>
-    api<void>(`/api/checklists/${id}`, { method: "DELETE" }),
-  deleteChecklists: (ids: string[]) =>
+  deleteChecklist: (id: string, scope?: ApplyScope) =>
+    api<void>(
+      `/api/checklists/${id}${scope ? `?scope=${encodeURIComponent(scope)}` : ""}`,
+      { method: "DELETE" },
+    ),
+  deleteChecklists: (ids: string[], scope?: ApplyScope) =>
     api<{ deleted: number }>("/api/checklists/bulk-delete", {
       method: "POST",
-      body: JSON.stringify({ ids }),
+      body: JSON.stringify({ ids, scope }),
+    }),
+  restoreSeriesDay: (id: string, date: string) =>
+    api<Checklist>(`/api/checklists/${id}/restore-day`, {
+      method: "POST",
+      body: JSON.stringify({ date }),
     }),
   addItem: (checklistId: string, input: ItemInput & { text: string }) =>
     api<ChecklistItem>(`/api/checklists/${checklistId}/items`, {
@@ -188,8 +331,11 @@ export const client = {
       method: "PATCH",
       body: JSON.stringify(patch),
     }),
-  deleteItem: (checklistId: string, itemId: string) =>
-    api<void>(`/api/checklists/${checklistId}/items/${itemId}`, {
-      method: "DELETE",
-    }),
+  deleteItem: (checklistId: string, itemId: string, scope?: ApplyScope) =>
+    api<void>(
+      `/api/checklists/${checklistId}/items/${itemId}${
+        scope ? `?scope=${encodeURIComponent(scope)}` : ""
+      }`,
+      { method: "DELETE" },
+    ),
 };

@@ -17,7 +17,7 @@ func formatHome(name string) string {
 		who = esc(name)
 	}
 	return fmt.Sprintf(
-		"<b>Xoo</b>\nHi %s — notes and lists without leaving chat.\n\nPick a section, or open the app to edit.",
+		"<b>Biblique</b>\nHi %s — notes and lists without leaving chat.\n\nPick a section, or open the app to edit.",
 		who,
 	)
 }
@@ -88,7 +88,8 @@ func formatNote(n *models.Note) string {
 }
 
 func formatListsList(lists []models.Checklist, page, pageSize int) (string, [][2]string, int) {
-	total := len(lists)
+	grouped := collapseSeries(lists)
+	total := len(grouped)
 	if total == 0 {
 		return "<b>Checklists</b>\n\nNo lists yet. Open the app to create one.", nil, 0
 	}
@@ -112,7 +113,7 @@ func formatListsList(lists []models.Checklist, page, pageSize int) (string, [][2
 	b.WriteString("\n")
 	var items [][2]string
 	for i := start; i < end; i++ {
-		c := lists[i]
+		c := grouped[i]
 		done, tot := progress(c)
 		badge := ""
 		if c.NotifyEnabled {
@@ -129,18 +130,57 @@ func formatListsList(lists []models.Checklist, page, pageSize int) (string, [][2
 	return b.String(), items, totalPages
 }
 
+func collapseSeries(lists []models.Checklist) []models.Checklist {
+	today := time.Now().UTC().Format("2006-01-02")
+	type bucket struct {
+		pick  models.Checklist
+		score int
+	}
+	order := make([]string, 0, len(lists))
+	byKey := map[string]*bucket{}
+	for _, c := range lists {
+		key := c.ID
+		if c.SeriesID != nil && *c.SeriesID != "" {
+			key = *c.SeriesID
+		}
+		score := 0
+		if c.OccurrenceDate != nil {
+			if *c.OccurrenceDate == today {
+				score = 3
+			} else if *c.OccurrenceDate > today {
+				score = 2
+			} else {
+				score = 1
+			}
+		}
+		if existing, ok := byKey[key]; ok {
+			if score > existing.score || (score == existing.score && c.OccurrenceDate != nil &&
+				(existing.pick.OccurrenceDate == nil || *c.OccurrenceDate < *existing.pick.OccurrenceDate)) {
+				existing.pick = c
+				existing.score = score
+			}
+			continue
+		}
+		order = append(order, key)
+		cp := c
+		byKey[key] = &bucket{pick: cp, score: score}
+	}
+	out := make([]models.Checklist, 0, len(order))
+	for _, k := range order {
+		out = append(out, byKey[k].pick)
+	}
+	return out
+}
+
 func formatChecklist(c *models.Checklist) (string, [][2]string) {
 	done, tot := progress(*c)
 	var b strings.Builder
 	b.WriteString(fmt.Sprintf("<b>%s</b>\n", esc(c.Title)))
 	meta := fmt.Sprintf("%d/%d done", done, tot)
 	if c.DueDate != nil {
-		meta += " · due " + *c.DueDate
-		if c.DueTime != nil {
-			meta += " " + (*c.DueTime)[:min(5, len(*c.DueTime))]
-		}
+		meta += " · " + *c.DueDate
 	}
-	if c.OccurrenceDate != nil {
+	if c.OccurrenceDate != nil && (c.DueDate == nil || *c.OccurrenceDate != *c.DueDate) {
 		meta += " · " + *c.OccurrenceDate
 	}
 	b.WriteString("<i>" + esc(meta) + "</i>\n\n")
@@ -172,7 +212,7 @@ func formatChecklist(c *models.Checklist) (string, [][2]string) {
 }
 
 func formatToday(lists []models.Checklist) (string, [][2]string) {
-	today := time.Now().Format("2006-01-02")
+	today := time.Now().UTC().Format("2006-01-02")
 	var due []models.Checklist
 	for _, c := range lists {
 		if matchesToday(c, today) {
@@ -197,13 +237,8 @@ func matchesToday(c models.Checklist, today string) bool {
 	if c.OccurrenceDate != nil && *c.OccurrenceDate == today {
 		return true
 	}
-	if c.DueDate != nil && *c.DueDate == today {
+	if c.DueDate != nil && *c.DueDate == today && (c.OccurrenceDate == nil) {
 		return true
-	}
-	for _, it := range c.Items {
-		if !it.Done && it.DueDate != nil && *it.DueDate == today {
-			return true
-		}
 	}
 	return false
 }

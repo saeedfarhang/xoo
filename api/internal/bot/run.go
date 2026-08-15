@@ -23,7 +23,15 @@ func Run(c *Client) error {
 	for update := range updates {
 		if update.CallbackQuery != nil {
 			cq := update.CallbackQuery
+			if cq.Message == nil || cq.Message.Chat == nil || !cq.Message.Chat.IsPrivate() {
+				c.answerCallback(cq.ID, "Open Biblique in a private chat")
+				continue
+			}
 			userID := cq.From.ID
+			if cq.Message.Chat.ID != userID {
+				c.answerCallback(cq.ID, "Open Biblique in a private chat")
+				continue
+			}
 			_ = c.store.UpsertUser(models.User{
 				TelegramID: userID,
 				FirstName:  cq.From.FirstName,
@@ -39,6 +47,9 @@ func Run(c *Client) error {
 			continue
 		}
 		if update.Message == nil || update.Message.From == nil {
+			continue
+		}
+		if !update.Message.Chat.IsPrivate() {
 			continue
 		}
 		text := strings.TrimSpace(update.Message.Text)

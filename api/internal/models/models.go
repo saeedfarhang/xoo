@@ -1,12 +1,34 @@
 package models
 
-import "time"
+import (
+	"strings"
+	"time"
+)
+
+// NormalizeApplyScope returns this | future | series. Empty uses def.
+func NormalizeApplyScope(raw *string, def string) string {
+	v := def
+	if raw != nil && strings.TrimSpace(*raw) != "" {
+		v = strings.ToLower(strings.TrimSpace(*raw))
+	}
+	switch v {
+	case ScopeThis, ScopeFuture, ScopeSeries:
+		return v
+	default:
+		if def == ScopeThis || def == ScopeFuture || def == ScopeSeries {
+			return def
+		}
+		return ScopeThis
+	}
+}
 
 type User struct {
-	TelegramID int64     `json:"telegram_id"`
-	Username   string    `json:"username"`
-	FirstName  string    `json:"first_name"`
-	LastSeen   time.Time `json:"last_seen"`
+	TelegramID    int64     `json:"telegram_id"`
+	Username      string    `json:"username"` // Telegram @username
+	FirstName     string    `json:"first_name"`
+	LastSeen      time.Time `json:"last_seen"`
+	LoginUsername *string   `json:"login_username,omitempty"`
+	HasPassword   bool      `json:"has_password"`
 }
 
 type Note struct {
@@ -18,12 +40,20 @@ type Note struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// Repeat rules: none | daily | weekly | weekdays
+// Repeat rules: none | daily | weekly | monthly | weekdays (custom month days)
 const (
 	RepeatNone     = "none"
 	RepeatDaily    = "daily"
 	RepeatWeekly   = "weekly"
+	RepeatMonthly  = "monthly"
 	RepeatWeekdays = "weekdays"
+)
+
+// Apply scopes for repeating series mutations.
+const (
+	ScopeThis   = "this"
+	ScopeFuture = "future"
+	ScopeSeries = "series"
 )
 
 // Notify offset keys
@@ -46,12 +76,21 @@ type Checklist struct {
 	RepeatRule     string          `json:"repeat_rule"`
 	RepeatWeekdays []int           `json:"repeat_weekdays,omitempty"`
 	RepeatHorizon  int             `json:"repeat_horizon"`
+	RepeatUntil    *string         `json:"repeat_until,omitempty"`
 	NotifyEnabled  bool            `json:"notify_enabled"`
 	NotifyOffsets  []string        `json:"notify_offsets,omitempty"`
 	NotifyTZ       string          `json:"notify_tz"`
 	Items          []ChecklistItem `json:"items,omitempty"`
+	SkippedDates   []string        `json:"skipped_dates,omitempty"`
+	SeriesMembers  []SeriesMember  `json:"series_members,omitempty"`
 	CreatedAt      time.Time       `json:"created_at"`
 	UpdatedAt      time.Time       `json:"updated_at"`
+}
+
+// SeriesMember is a sibling occurrence in a repeating series.
+type SeriesMember struct {
+	ID             string `json:"id"`
+	OccurrenceDate string `json:"occurrence_date"`
 }
 
 type ChecklistItem struct {
@@ -80,6 +119,7 @@ type ChecklistInput struct {
 	NotifyEnabled  *bool     `json:"notify_enabled"`
 	NotifyOffsets  *[]string `json:"notify_offsets"`
 	NotifyTZ       *string   `json:"notify_tz"`
+	ApplyScope     *string   `json:"apply_scope"`
 }
 
 // ItemInput is used for create/update of checklist items.
@@ -90,6 +130,7 @@ type ItemInput struct {
 	DueTime      *string `json:"due_time"`
 	ClearDueDate bool    `json:"clear_due_date"`
 	ClearDueTime bool    `json:"clear_due_time"`
+	ApplyScope   *string `json:"apply_scope"`
 }
 
 // NotifyCandidate is a checklist with items loaded for the reminder worker.

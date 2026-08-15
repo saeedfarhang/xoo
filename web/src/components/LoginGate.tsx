@@ -1,0 +1,201 @@
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
+import {
+  authDev,
+  authLogin,
+  authTelegramInitData,
+  authTelegramWidget,
+  clearSessionToken,
+  getSessionToken,
+  type Me,
+  type TelegramWidgetPayload,
+} from "@/lib/api";
+import { getWebApp } from "@/lib/telegram";
+import styles from "./LoginGate.module.css";
+
+const BOT_USERNAME = process.env.NEXT_PUBLIC_BOT_USERNAME || "";
+const DEV_MODE = process.env.NEXT_PUBLIC_DEV_MODE === "true";
+
+declare global {
+  interface Window {
+    onTelegramAuth?: (user: TelegramWidgetPayload) => void;
+  }
+}
+
+type Props = {
+  onAuthed: (me?: Me) => void;
+};
+
+async function waitForInitData(timeoutMs = 1500): Promise<string> {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    const data = getWebApp()?.initData || "";
+    if (data) return data;
+    await new Promise((r) => window.setTimeout(r, 50));
+  }
+  return getWebApp()?.initData || "";
+}
+
+export function LoginGate({ onAuthed }: Props) {
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const widgetHost = useRef<HTMLDivElement>(null);
+
+  const finish = useCallback(
+    (me?: Me) => {
+      setBusy(false);
+      onAuthed(me);
+    },
+    [onAuthed],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setError(null);
+      try {
+        if (getSessionToken()) {
+          if (!cancelled) finish();
+          return;
+        }
+        const initData = await waitForInitData();
+        if (initData) {
+          const res = await authTelegramInitData(initData);
+          if (!cancelled) finish(res.user);
+          return;
+        }
+        if (DEV_MODE) {
+          const res = await authDev();
+          if (!cancelled) finish(res.user);
+          return;
+        }
+      } catch (e) {
+        clearSessionToken();
+        if (!cancelled) {
+          setError(e instanceof Error ? e.message : "Sign-in failed");
+        }
+      } finally {
+        if (!cancelled) setBusy(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [finish]);
+
+  useEffect(() => {
+    if (busy || !BOT_USERNAME || !widgetHost.current) return;
+    window.onTelegramAuth = async (user) => {
+      setError(null);
+      setBusy(true);
+      try {
+        const res = await authTelegramWidget(user);
+        finish(res.user);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Telegram sign-in failed");
+        setBusy(false);
+      }
+    };
+    const script = document.createElement("script");
+    script.src = "https://telegram.org/js/telegram-widget.js?22";
+    script.async = true;
+    script.setAttribute("data-telegram-login", BOT_USERNAME);
+    script.setAttribute("data-size", "large");
+    script.setAttribute("data-radius", "8");
+    script.setAttribute("data-onauth", "onTelegramAuth(user)");
+    script.setAttribute("data-request-access", "write");
+    widgetHost.current.innerHTML = "";
+    widgetHost.current.appendChild(script);
+    return () => {
+      delete window.onTelegramAuth;
+    };
+  }, [busy, finish]);
+
+  const onPasswordLogin = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await authLogin(username, password);
+      finish(res.user);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Login failed");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className={styles.gate}>
+      <div className={styles.card}>
+        <div className={styles.brand}>
+          <span className={styles.mark} aria-hidden />
+          <h1 className={styles.title}>Biblique</h1>
+          <p className={styles.sub}>
+            Sign in with Telegram once. Optionally add a username and password
+            for backup access.
+          </p>
+        </div>
+
+        {error ? (
+          <p className={styles.error} role="alert">
+            {error}
+          </p>
+        ) : null}
+
+        {busy ? <p className={styles.hint}>Signing in…</p> : null}
+
+        {!busy ? (
+          <>
+            {BOT_USERNAME ? (
+              <div className={styles.widget} ref={widgetHost} />
+            ) : (
+              <p className={styles.hint}>Open this app from Telegram</p>
+            )}
+
+            <div className={styles.divider}>
+              <span>or username</span>
+            </div>
+
+            <form className={styles.form} onSubmit={onPasswordLogin}>
+              <label className={styles.label}>
+                Username
+                <input
+                  className={styles.input}
+                  autoComplete="username"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  required
+                  minLength={3}
+                />
+              </label>
+              <label className={styles.label}>
+                Password
+                <input
+                  className={styles.input}
+                  type="password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                  minLength={8}
+                />
+              </label>
+              <button type="submit" className={styles.primary}>
+                Sign in
+              </button>
+            </form>
+          </>
+        ) : null}
+      </div>
+    </div>
+  );
+}

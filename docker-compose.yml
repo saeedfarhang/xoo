@@ -1,29 +1,65 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: xoo
+      POSTGRES_PASSWORD: xoo
+      POSTGRES_DB: xoo
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U xoo -d xoo"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   api:
     build:
       context: ./api
     environment:
       BOT_TOKEN: ${BOT_TOKEN:-}
-      WEBAPP_URL: ${WEBAPP_URL:-}
+      WEBAPP_URL: ${WEBAPP_URL:-https://biblique.xooshe.app}
       API_ADDR: ":8080"
-      DATABASE_PATH: /data/xoo.db
-      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000}
+      DATABASE_URL: postgres://xoo:xoo@postgres:5432/xoo?sslmode=disable
+      AUTH_SECRET: ${AUTH_SECRET:-change-me-in-production}
+      CORS_ORIGIN: ${CORS_ORIGIN:-https://biblique.xooshe.app}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      TELEGRAM_AUTH_MAX_AGE: ${TELEGRAM_AUTH_MAX_AGE:-24h}
       DEV_MODE: ${DEV_MODE:-false}
-    volumes:
-      - api-data:/data
-    ports:
-      - "8080:8080"
+    expose:
+      - "8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   web:
     build:
       context: ./web
       args:
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8080}
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://biblique-api.xooshe.app}
         NEXT_PUBLIC_DEV_MODE: ${NEXT_PUBLIC_DEV_MODE:-false}
-    ports:
-      - "3000:3000"
+        NEXT_PUBLIC_BOT_USERNAME: ${NEXT_PUBLIC_BOT_USERNAME:-}
+    expose:
+      - "3000"
     depends_on:
       - api
 
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./nginx/templates:/etc/nginx/templates:ro
+      - ./nginx/certs:/etc/nginx/certs:ro
+      - ./nginx/docker-entrypoint.sh:/docker-entrypoint.d/99-biblique-tls.sh:ro
+    depends_on:
+      - api
+      - web
+
 volumes:
-  api-data:
+  pg-data:

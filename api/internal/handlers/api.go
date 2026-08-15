@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/xooshe/xoo/api/internal/auth"
 	"github.com/xooshe/xoo/api/internal/db"
@@ -28,7 +27,12 @@ type API struct {
 func (a *API) Router() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.handleHealth)
+	mux.HandleFunc("POST /api/auth/telegram", a.handleAuthTelegram)
+	mux.HandleFunc("POST /api/auth/login", a.handleAuthLogin)
+	mux.HandleFunc("POST /api/auth/dev", a.handleAuthDev)
+	mux.HandleFunc("POST /api/auth/logout", a.handleAuthLogout)
 	mux.HandleFunc("GET /api/me", a.withAuth(a.handleMe))
+	mux.HandleFunc("PUT /api/me/credentials", a.withAuth(a.handleSetCredentials))
 	mux.HandleFunc("GET /api/notes", a.withAuth(a.handleListNotes))
 	mux.HandleFunc("POST /api/notes", a.withAuth(a.handleCreateNote))
 	mux.HandleFunc("GET /api/notes/{id}", a.withAuth(a.handleGetNote))
@@ -40,6 +44,7 @@ func (a *API) Router() http.Handler {
 	mux.HandleFunc("GET /api/checklists/{id}", a.withAuth(a.handleGetChecklist))
 	mux.HandleFunc("PATCH /api/checklists/{id}", a.withAuth(a.handleUpdateChecklist))
 	mux.HandleFunc("DELETE /api/checklists/{id}", a.withAuth(a.handleDeleteChecklist))
+	mux.HandleFunc("POST /api/checklists/{id}/restore-day", a.withAuth(a.handleRestoreSeriesDay))
 	mux.HandleFunc("POST /api/checklists/{id}/items", a.withAuth(a.handleAddItem))
 	mux.HandleFunc("PATCH /api/checklists/{id}/items/{itemId}", a.withAuth(a.handleUpdateItem))
 	mux.HandleFunc("DELETE /api/checklists/{id}/items/{itemId}", a.withAuth(a.handleDeleteItem))
@@ -53,31 +58,55 @@ func (a *API) cors(next http.Handler) http.Handler {
 			origin = "*"
 		}
 		w.Header().Set("Access-Control-Allow-Origin", origin)
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Telegram-Init-Data, X-Dev-User-Id")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
+		if origin != "*" {
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+		}
+		allowHeaders := "Content-Type, Authorization, X-Telegram-Init-Data"
+		if a.DevMode {
+			allowHeaders += ", X-Dev-User-Id"
+		}
+		w.Header().Set("Access-Control-Allow-Headers", allowHeaders)
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		next.ServeHTTP(w, r)
 	})
 }
 
 func (a *API) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		initData := auth.ExtractInitData(r.Header.Get("Authorization"), r.Header.Get("X-Telegram-Init-Data"))
 		var user *auth.TelegramUser
-		var err error
-		if initData != "" {
-			user, err = auth.ValidateInitData(initData, a.BotToken, 24*time.Hour)
+
+		if tok := auth.TokenFromRequest(r); tok != "" {
+			claims, err := auth.ParseToken(tok)
 			if err != nil {
+				writeError(w, http.StatusUnauthorized, "invalid session")
+				return
+			}
+			user = auth.UserFromClaims(claims)
+		} else if initData := auth.ExtractInitData(r.Header.Get("Authorization"), r.Header.Get("X-Telegram-Init-Data")); initData != "" {
+			u, err := auth.ValidateInitData(initData, a.BotToken, auth.AuthMaxAge())
+			if err != nil {
+				if errors.Is(err, auth.ErrExpiredInitData) {
+					writeError(w, http.StatusUnauthorized, "telegram login expired")
+					return
+				}
 				writeError(w, http.StatusUnauthorized, "invalid telegram auth")
 				return
 			}
+			user = u
+			_ = a.Store.UpsertUser(models.User{
+				TelegramID: user.ID,
+				Username:   user.Username,
+				FirstName:  user.FirstName,
+			})
 		} else if a.DevMode {
 			devID := r.Header.Get("X-Dev-User-Id")
 			if devID == "" {
-				writeError(w, http.StatusUnauthorized, "missing telegram auth")
+				writeError(w, http.StatusUnauthorized, "missing auth")
 				return
 			}
 			var id int64
@@ -86,16 +115,16 @@ func (a *API) withAuth(next http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 			user = &auth.TelegramUser{ID: id, FirstName: "Dev", Username: "dev"}
+			_ = a.Store.UpsertUser(models.User{
+				TelegramID: user.ID,
+				Username:   user.Username,
+				FirstName:  user.FirstName,
+			})
 		} else {
-			writeError(w, http.StatusUnauthorized, "missing telegram auth")
+			writeError(w, http.StatusUnauthorized, "missing auth")
 			return
 		}
 
-		_ = a.Store.UpsertUser(models.User{
-			TelegramID: user.ID,
-			Username:   user.Username,
-			FirstName:  user.FirstName,
-		})
 		ctx := context.WithValue(r.Context(), userKey, user)
 		next(w, r.WithContext(ctx))
 	}
@@ -112,7 +141,8 @@ func (a *API) handleHealth(w http.ResponseWriter, _ *http.Request) {
 
 func (a *API) handleMe(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
-	writeJSON(w, http.StatusOK, u)
+	dbUser, _ := a.Store.GetUser(u.ID)
+	writeJSON(w, http.StatusOK, mePayload(u, dbUser))
 }
 
 func (a *API) handleListNotes(w http.ResponseWriter, r *http.Request) {
@@ -248,7 +278,8 @@ func (a *API) handleUpdateChecklist(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleDeleteChecklist(w http.ResponseWriter, r *http.Request) {
-	if err := a.Store.DeleteChecklist(currentUser(r).ID, r.PathValue("id")); err != nil {
+	scope := r.URL.Query().Get("scope")
+	if err := a.Store.DeleteChecklistScoped(currentUser(r).ID, r.PathValue("id"), scope); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "checklist not found")
 			return
@@ -259,9 +290,35 @@ func (a *API) handleDeleteChecklist(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (a *API) handleRestoreSeriesDay(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Date string `json:"date"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	list, err := a.Store.RestoreSeriesDay(currentUser(r).ID, r.PathValue("id"), body.Date)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "checklist not found")
+			return
+		}
+		msg := err.Error()
+		if strings.Contains(msg, "date") || strings.Contains(msg, "not a repeating") {
+			writeError(w, http.StatusBadRequest, msg)
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to restore day")
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
 func (a *API) handleBulkDeleteChecklists(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		IDs []string `json:"ids"`
+		IDs   []string `json:"ids"`
+		Scope string   `json:"scope"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -275,7 +332,7 @@ func (a *API) handleBulkDeleteChecklists(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "too many ids")
 		return
 	}
-	n, err := a.Store.DeleteChecklists(currentUser(r).ID, body.IDs)
+	n, err := a.Store.DeleteChecklistsScoped(currentUser(r).ID, body.IDs, body.Scope)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete checklists")
 		return
@@ -328,7 +385,12 @@ func (a *API) handleUpdateItem(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleDeleteItem(w http.ResponseWriter, r *http.Request) {
-	if err := a.Store.DeleteItem(currentUser(r).ID, r.PathValue("id"), r.PathValue("itemId")); err != nil {
+	scope := r.URL.Query().Get("scope")
+	var apply *string
+	if strings.TrimSpace(scope) != "" {
+		apply = &scope
+	}
+	if err := a.Store.DeleteItem(currentUser(r).ID, r.PathValue("id"), r.PathValue("itemId"), apply); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "item not found")
 			return

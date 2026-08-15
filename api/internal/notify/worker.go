@@ -50,26 +50,35 @@ func processChecklist(store *db.Store, sender Sender, c *models.Checklist, nowUT
 	loc := loadLocation(c.NotifyTZ)
 	nowLocal := nowUTC.In(loc)
 
-	// List-level due
-	if c.DueDate != nil {
-		dueAt, ok := dueInstant(*c.DueDate, c.DueTime, loc)
+	date := ""
+	if c.OccurrenceDate != nil && strings.TrimSpace(*c.OccurrenceDate) != "" {
+		date = *c.OccurrenceDate
+	} else if c.DueDate != nil {
+		date = *c.DueDate
+	}
+	if date == "" {
+		return
+	}
+
+	hasItemTimes := false
+	for _, item := range c.Items {
+		if !item.Done && item.DueTime != nil && strings.TrimSpace(*item.DueTime) != "" {
+			hasItemTimes = true
+			dueAt, ok := dueInstant(date, item.DueTime, loc)
+			if !ok {
+				continue
+			}
+			for _, offset := range c.NotifyOffsets {
+				tryFire(store, sender, c, &item.ID, item.Text, offset, dueAt, nowLocal, interval)
+			}
+		}
+	}
+	if !hasItemTimes {
+		dueAt, ok := dueInstant(date, nil, loc)
 		if ok {
 			for _, offset := range c.NotifyOffsets {
 				tryFire(store, sender, c, nil, "", offset, dueAt, nowLocal, interval)
 			}
-		}
-	}
-
-	for _, item := range c.Items {
-		if item.Done || item.DueDate == nil {
-			continue
-		}
-		dueAt, ok := dueInstant(*item.DueDate, item.DueTime, loc)
-		if !ok {
-			continue
-		}
-		for _, offset := range c.NotifyOffsets {
-			tryFire(store, sender, c, &item.ID, item.Text, offset, dueAt, nowLocal, interval)
 		}
 	}
 }
@@ -108,6 +117,7 @@ func tryFire(
 		ItemID:      itemID,
 	}); err != nil {
 		log.Printf("notify: send to %d: %v", c.UserID, err)
+		store.ClearNotificationLog(c.ID, itemID, offsetKey, fireDate)
 	} else {
 		log.Printf("notify: sent %s for checklist=%s item=%v", offsetKey, c.ID, itemID)
 	}

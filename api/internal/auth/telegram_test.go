@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/url"
 	"sort"
@@ -51,5 +52,27 @@ func TestValidateInitDataRejectsBadHash(t *testing.T) {
 	_, err := ValidateInitData(init+"x", token, time.Hour)
 	if err == nil {
 		t.Fatal("expected error")
+	}
+}
+
+func TestValidateInitDataPlusInName(t *testing.T) {
+	token := "123456:ABC"
+	user := `{"id":7,"first_name":"A+B"}`
+	init := makeInitData(token, user, time.Now().Unix())
+	u, err := ValidateInitData(init, token, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.FirstName != "A+B" {
+		t.Fatalf("first_name %q", u.FirstName)
+	}
+}
+
+func TestValidateInitDataExpired(t *testing.T) {
+	token := "123456:ABC"
+	init := makeInitData(token, `{"id":1,"first_name":"x"}`, time.Now().Add(-48*time.Hour).Unix())
+	_, err := ValidateInitData(init, token, 24*time.Hour)
+	if !errors.Is(err, ErrExpiredInitData) {
+		t.Fatalf("got %v", err)
 	}
 }

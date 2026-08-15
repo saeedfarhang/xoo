@@ -1,0 +1,4 @@
+# Mount Let's Encrypt (or other) files here as:
+#   fullchain.pem
+#   privkey.pem
+# Wildcard or SAN cert covering biblique.xooshe.app and biblique-api.xooshe.app.

@@ -1,4 +1,4 @@
-# Xoo
+# Biblique
 
 Telegram Mini App for notes and checklists. Next.js UI (Xooshe light/dark) + Go API/bot.
 
@@ -14,6 +14,7 @@ xoo/
 
 - Go 1.22+
 - Node 20+
+- PostgreSQL 16+ (local or via `docker compose`)
 - A Telegram bot token from [@BotFather](https://t.me/BotFather)
 - HTTPS URL for the mini app (Telegram requires HTTPS for WebApp buttons) — use a tunnel in local dev
 
@@ -25,12 +26,14 @@ export HTTPS_PROXY=http://localhost:20171
 export GOPROXY=https://proxy.golang.org,direct
 ```
 
-For packages that still 403 on `proxy.golang.org` (e.g. some `modernc.org/*`), use `GOPROXY=direct` with the same HTTP proxy.
 ## Setup
 
 ```bash
 cp .env.example .env
-# edit BOT_TOKEN, WEBAPP_URL, etc.
+# edit BOT_TOKEN, WEBAPP_URL, DATABASE_URL, etc.
+
+# Postgres (example: compose service only)
+docker compose up -d postgres
 
 # API
 cd api
@@ -51,7 +54,17 @@ npm run dev
 
 ### Dev mode (no Telegram)
 
-Set `DEV_MODE=true` for the API and `NEXT_PUBLIC_DEV_MODE=true` for the web app. The UI sends `X-Dev-User-Id: 1` and skips Telegram `initData`.
+Set `DEV_MODE=true` for the API and `NEXT_PUBLIC_DEV_MODE=true` for the web app. The web app calls `POST /api/auth/dev` and gets a JWT for user `1`.
+
+### Auth
+
+1. **First login** must use Telegram (Mini App `initData` or Login Widget on the web URL).
+2. After signing in, tap the **Biblique** brand → **Account** to set a backup **username + password**.
+3. Later you can sign in with Telegram **or** that username/password (works if Telegram is down).
+
+Set `AUTH_SECRET` (API) and, for the Login Widget, `NEXT_PUBLIC_BOT_USERNAME` (bot name without `@`). In BotFather, allow your web domain for Login Widget.
+
+Sessions are JWTs (`Authorization: Bearer …` and/or `xoo_token` cookie). `Authorization: tma <initData>` still works as a compatibility path.
 
 ### Bot
 
@@ -64,18 +77,51 @@ Set `DEV_MODE=true` for the API and `NEXT_PUBLIC_DEV_MODE=true` for the web app.
    - Reminder DMs include **Mark done** / **Show list**
 4. Tap **Open app** when you need the full editor
 
+## Database
+
+Set `DATABASE_URL` to a Postgres DSN, e.g. `postgres://xoo:xoo@localhost:5433/xoo?sslmode=disable` (compose publishes Postgres on host port **5433**). The API creates tables on startup. Store tests use `TEST_DATABASE_URL` or `DATABASE_URL` and skip if unset.
+
 ## Docker
 
 ```bash
 docker compose up --build
 ```
 
+Compose starts Postgres, the API, the web app, and **nginx** as the public ingress:
+
+| Host | Service |
+|------|---------|
+| `biblique.xooshe.app` | Next.js (`web`) |
+| `biblique-api.xooshe.app` | Go API (`api`) |
+
+Point those DNS names at the machine running Compose. Nginx listens on **80** (and **443** when you mount certs). API and web are not published on the host; only nginx and Postgres (`5433`) are.
+
+Set in `.env` (see `.env.example`): `BOT_TOKEN`, `AUTH_SECRET`, `WEBAPP_URL=https://biblique.xooshe.app`, `CORS_ORIGIN=https://biblique.xooshe.app`, `NEXT_PUBLIC_API_URL=https://biblique-api.xooshe.app`. Rebuild `web` after changing `NEXT_PUBLIC_*` (they are compile-time).
+
+TLS: put `nginx/certs/fullchain.pem` and `nginx/certs/privkey.pem` (SAN or wildcard covering both hosts). Without certs, nginx stays HTTP — put Cloudflare or another TLS terminator in front if Telegram needs HTTPS.
+
+### Pre-built API + web images
+
+To run only the apps from the registry (no build, no Postgres, no nginx):
+
+```bash
+docker compose -f docker-compose.apps.yml up -d
+```
+
+Images default to `hub.xdocker.ir/xooshe/biblique-api:latest` and `hub.xdocker.ir/xooshe/biblique-web:latest` (override with `API_IMAGE` / `WEB_IMAGE`). Pass runtime config in `.env`: `DATABASE_URL` (Postgres reachable from the containers, not `localhost`), `AUTH_SECRET`, `BOT_TOKEN`, `WEBAPP_URL`, `CORS_ORIGIN`, `COOKIE_SECURE`, plus optional `DEV_MODE`, `WEBHOOK_URL`, `WEBHOOK_PATH`. Web also receives `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_DEV_MODE`, `NEXT_PUBLIC_BOT_USERNAME`, and `API_PROXY_TARGET` (the `NEXT_PUBLIC_*` values are only used if the image reads them at start; they are normally baked at image build). API is published on **8080**, web on **3000** (`API_PORT` / `WEB_PORT` to change the host ports).
+
+Local UI without Compose ingress still uses `npm run dev` and `go run` as above.
+
 ## API
 
-Authenticated with `Authorization: tma <initData>` or `X-Telegram-Init-Data`.
+Authenticated with `Authorization: Bearer <jwt>`, session cookie, or `Authorization: tma <initData>`.
 
 | Method | Path |
 |--------|------|
+| POST | `/api/auth/telegram` |
+| POST | `/api/auth/login` |
+| POST | `/api/auth/logout` |
+| PUT | `/api/me/credentials` |
 | GET | `/api/me` |
 | GET/POST | `/api/notes` |
 | GET/PATCH/DELETE | `/api/notes/{id}` |

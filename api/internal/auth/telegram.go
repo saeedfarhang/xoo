@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,56 +30,120 @@ type TelegramUser struct {
 	IsPremium    bool   `json:"is_premium"`
 }
 
-// ValidateInitData verifies Telegram WebApp initData per
-// https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
-func ValidateInitData(initData, botToken string, maxAge time.Duration) (*TelegramUser, error) {
-	if initData == "" {
+// AuthMaxAge is how long Mini App / Login Widget data stays acceptable.
+// Telegram recommends checking auth_date and discarding data older than about a day.
+func AuthMaxAge() time.Duration {
+	if v := strings.TrimSpace(os.Getenv("TELEGRAM_AUTH_MAX_AGE")); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			return d
+		}
+	}
+	return 24 * time.Hour
+}
+
+// parseTelegramQuery parses initData without treating '+' as space (url.ParseQuery does).
+func parseTelegramQuery(raw string) (map[string]string, error) {
+	raw = strings.TrimSpace(raw)
+	raw = strings.TrimPrefix(raw, "?")
+	if raw == "" {
 		return nil, ErrMissingInitData
 	}
-	values, err := url.ParseQuery(initData)
-	if err != nil {
-		return nil, ErrInvalidInitData
+	out := make(map[string]string)
+	for _, pair := range strings.Split(raw, "&") {
+		if pair == "" {
+			continue
+		}
+		key, val, _ := strings.Cut(pair, "=")
+		k, err := url.QueryUnescape(key)
+		if err != nil {
+			return nil, ErrInvalidInitData
+		}
+		v, err := url.QueryUnescape(val)
+		if err != nil {
+			return nil, ErrInvalidInitData
+		}
+		out[k] = v
 	}
-	hash := values.Get("hash")
-	if hash == "" {
-		return nil, ErrInvalidInitData
-	}
-	values.Del("hash")
+	return out, nil
+}
 
-	keys := make([]string, 0, len(values))
-	for k := range values {
+func checkAuthDate(authDateStr string, maxAge time.Duration) error {
+	if maxAge <= 0 {
+		return nil
+	}
+	authDate, err := strconv.ParseInt(authDateStr, 10, 64)
+	if err != nil || authDate <= 0 {
+		return ErrInvalidInitData
+	}
+	issued := time.Unix(authDate, 0)
+	now := time.Now()
+	if issued.After(now.Add(5 * time.Minute)) {
+		return ErrInvalidInitData
+	}
+	if now.Sub(issued) > maxAge {
+		return ErrExpiredInitData
+	}
+	return nil
+}
+
+func webAppSecret(botToken string) []byte {
+	secretKey := hmac.New(sha256.New, []byte("WebAppData"))
+	secretKey.Write([]byte(botToken))
+	return secretKey.Sum(nil)
+}
+
+func dataCheckString(fields map[string]string, skip map[string]bool) string {
+	keys := make([]string, 0, len(fields))
+	for k := range fields {
+		if skip[k] {
+			continue
+		}
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	parts := make([]string, 0, len(keys))
 	for _, k := range keys {
-		parts = append(parts, fmt.Sprintf("%s=%s", k, values.Get(k)))
+		parts = append(parts, fmt.Sprintf("%s=%s", k, fields[k]))
 	}
-	dataCheckString := strings.Join(parts, "\n")
+	return strings.Join(parts, "\n")
+}
 
-	secretKey := hmac.New(sha256.New, []byte("WebAppData"))
-	secretKey.Write([]byte(botToken))
-	secret := secretKey.Sum(nil)
-
+func hmacHexEqual(secret []byte, data, hash string) bool {
 	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte(dataCheckString))
+	mac.Write([]byte(data))
 	expected := hex.EncodeToString(mac.Sum(nil))
-	if !hmac.Equal([]byte(expected), []byte(hash)) {
+	got := strings.ToLower(strings.TrimSpace(hash))
+	return hmac.Equal([]byte(expected), []byte(got))
+}
+
+// ValidateInitData verifies Telegram WebApp initData per
+// https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
+func ValidateInitData(initData, botToken string, maxAge time.Duration) (*TelegramUser, error) {
+	botToken = strings.TrimSpace(strings.TrimPrefix(botToken, "bot "))
+	if initData == "" {
+		return nil, ErrMissingInitData
+	}
+	if botToken == "" {
 		return nil, ErrInvalidInitData
 	}
-
-	if maxAge > 0 {
-		authDateStr := values.Get("auth_date")
-		authDate, err := strconv.ParseInt(authDateStr, 10, 64)
-		if err != nil {
-			return nil, ErrInvalidInitData
-		}
-		if time.Since(time.Unix(authDate, 0)) > maxAge {
-			return nil, ErrExpiredInitData
-		}
+	values, err := parseTelegramQuery(initData)
+	if err != nil {
+		return nil, err
+	}
+	hash := values["hash"]
+	if hash == "" {
+		return nil, ErrInvalidInitData
+	}
+	// hash is never part of the check string; signature is a separate Telegram pubkey sig.
+	check := dataCheckString(values, map[string]bool{"hash": true, "signature": true})
+	if !hmacHexEqual(webAppSecret(botToken), check, hash) {
+		return nil, ErrInvalidInitData
+	}
+	if err := checkAuthDate(values["auth_date"], maxAge); err != nil {
+		return nil, err
 	}
 
-	userJSON := values.Get("user")
+	userJSON := values["user"]
 	if userJSON == "" {
 		return nil, ErrInvalidInitData
 	}

@@ -42,6 +42,13 @@
   align-items: center;
   gap: 0.65rem;
   min-width: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
 .brandMark {
@@ -549,6 +556,8 @@
 .fieldGrow {
   flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .titleInput {
@@ -583,6 +592,41 @@
 
 .bodyArea::placeholder {
   color: var(--text-muted);
+}
+
+.mdMode {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.mdModeBtn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 0.35rem 0.85rem;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.mdModeBtnActive {
+  background: var(--bg-elevated);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+}
+
+.mdPreview {
+  flex: 1;
+  min-height: 280px;
+  overflow: auto;
+  padding: 0.15rem 0 0.5rem;
 }
 
 .input {
@@ -784,6 +828,27 @@
   background: color-mix(in srgb, var(--bg-elevated) 90%, transparent);
 }
 
+.revealSchedule {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  align-self: flex-start;
+  border: 1px dashed var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 500;
+  border-radius: 10px;
+  padding: 0.55rem 0.75rem;
+  cursor: pointer;
+}
+
+.revealSchedule:hover {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--highlight) 40%, var(--border));
+}
+
 .scheduleRow,
 .itemSchedule {
   display: flex;
@@ -835,10 +900,231 @@
   border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
 }
 
+.applyCard {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.applySeg {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.3rem;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.applySeg .repeatBtn {
+  font-size: 0.72rem;
+  padding: 0.45rem 0.1rem;
+}
+
+.presetRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.presetChip {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  border-radius: 999px;
+  padding: 0.4rem 0.75rem;
+  min-height: 36px;
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.presetChip:hover {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--highlight) 40%, var(--border));
+}
+
+.dayNav {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.dayMeta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.dayMetaDate {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dayMetaCount {
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.dayNavRow {
+  display: flex;
+  align-items: stretch;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.dayNavArrow {
+  flex-shrink: 0;
+  width: 2rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  border-radius: 10px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+
+.dayNavArrow:hover {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--highlight) 40%, var(--border));
+}
+
+.dayStrip {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.28rem;
+  min-width: 0;
+  flex: 1;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: 0.5rem;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  padding: 0.1rem 0.15rem 0.2rem;
+  mask-image: linear-gradient(
+    90deg,
+    transparent,
+    #000 10px,
+    #000 calc(100% - 10px),
+    transparent
+  );
+}
+
+.dayStrip::-webkit-scrollbar {
+  display: none;
+}
+
+.dayTabWrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.12rem;
+  flex: 0 0 auto;
+  scroll-snap-align: center;
+}
+
+.dayMonthMark {
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  line-height: 1;
+}
+
+.dayTab {
+  width: 2.85rem;
+  min-height: 3.15rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 12px;
+  padding: 0.32rem 0.1rem 0.38rem;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.18rem;
+}
+
+.dayTabWeek {
+  font-size: 0.6rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  line-height: 1;
+}
+
+.dayTabNum {
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.dayTabOn {
+  background: color-mix(in srgb, var(--highlight) 16%, transparent);
+  border-color: color-mix(in srgb, var(--highlight) 50%, var(--border));
+}
+
+.dayTabOn .dayTabWeek,
+.dayTabOn .dayTabNum {
+  color: var(--text);
+}
+
+.dayTabToday:not(.dayTabOn) {
+  border-color: color-mix(in srgb, var(--highlight) 35%, var(--border));
+}
+
+.dayTabToday .dayTabNum {
+  color: var(--highlight);
+}
+
+.dayTabSkip {
+  border-style: dashed;
+  opacity: 0.78;
+}
+
+.dayTabSkip .dayTabWeek {
+  font-size: 0.52rem;
+}
+
+@media (max-width: 380px) {
+  .dayNavArrow {
+    display: none;
+  }
+
+  .dayTab {
+    width: 2.55rem;
+    min-height: 2.95rem;
+    border-radius: 10px;
+  }
+
+  .dayTabNum {
+    font-size: 0.98rem;
+  }
+}
+
 .repeatSeg {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 0.3rem;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 0.2rem;
   padding: 3px;
   border-radius: 12px;
   background: var(--surface);
@@ -850,10 +1136,10 @@
   background: transparent;
   color: var(--text-muted);
   border-radius: 9px;
-  padding: 0.55rem 0.25rem;
+  padding: 0.5rem 0.1rem;
   min-height: 40px;
   cursor: pointer;
-  font-size: 0.82rem;
+  font-size: 0.68rem;
   font-weight: 500;
 }
 
@@ -863,10 +1149,29 @@
   border: 1px solid color-mix(in srgb, var(--highlight) 35%, var(--border));
 }
 
-.weekdayRow {
+.weekdayRow,
+.monthDayRow {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
   gap: 0.3rem;
+}
+
+.monthDayRow .weekdayBtn {
+  min-height: 36px;
+  font-size: 0.75rem;
+  padding: 0;
+}
+
+.durationBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.durationRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
 }
 
 .weekdayBtn {
