@@ -3,19 +3,26 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: var(--bg-elevated);
-  overflow: hidden;
+  background: transparent;
+}
+
+.page {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 
 .toolbar {
   display: flex;
   align-items: center;
-  padding: 0.3rem 0.3rem;
-  border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface) 72%, var(--bg-elevated));
+  gap: 0.2rem;
+  padding: 0.2rem 0.35rem;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-elevated) 88%, var(--surface));
   flex-shrink: 0;
+  direction: ltr;
 }
 
 .tools {
@@ -41,20 +48,20 @@
 .sep {
   width: 1px;
   align-self: stretch;
-  margin: 0.4rem 0.28rem;
+  margin: 0.45rem 0.22rem;
   background: var(--border);
 }
 
 .btn {
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border: none;
   background: transparent;
   color: var(--text);
-  border-radius: 9px;
+  border-radius: 10px;
   cursor: pointer;
   padding: 0;
   flex-shrink: 0;
@@ -74,6 +81,24 @@
   transform: scale(0.96);
 }
 
+.done {
+  flex-shrink: 0;
+  border: none;
+  background: transparent;
+  color: var(--highlight);
+  font: inherit;
+  font-size: 0.92rem;
+  font-weight: 650;
+  padding: 0 0.7rem;
+  min-height: 44px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.done:active {
+  opacity: 0.7;
+}
+
 .mark {
   font-size: 0.72rem;
   letter-spacing: -0.03em;
@@ -81,31 +106,29 @@
 }
 
 .surface {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  -webkit-overflow-scrolling: touch;
+  min-height: min(70dvh, 28rem);
 }
 
 .surface :global(.tiptap) {
-  min-height: 100%;
+  min-height: min(70dvh, 28rem);
 }
 
 .prose {
   outline: none;
-  min-height: 100%;
-  padding: 0.85rem 0.95rem 1.25rem;
+  min-height: min(70dvh, 28rem);
+  padding: 0.25rem var(--note-pr, 1.85rem) 2.5rem var(--note-pl, 1.85rem);
   color: var(--text);
-  font-size: 1.02rem;
-  line-height: 1.65;
+  font-size: 1.08rem;
+  line-height: 1.7;
   word-wrap: break-word;
   overflow-wrap: anywhere;
+  text-align: start;
 }
 
 .prose :global(p.is-editor-empty:first-child::before) {
   color: var(--text-muted);
   content: attr(data-placeholder);
-  float: left;
+  float: inline-start;
   height: 0;
   pointer-events: none;
 }
@@ -150,7 +173,8 @@
 
 .prose :global(ul),
 .prose :global(ol) {
-  padding-left: 1.35rem;
+  padding-inline-start: 1.35rem;
+  padding-inline-end: 0;
 }
 
 .prose :global(a) {
@@ -160,9 +184,11 @@
 }
 
 .prose :global(blockquote) {
-  margin-left: 0;
-  padding: 0.15rem 0 0.15rem 0.85rem;
-  border-left: 3px solid color-mix(in srgb, var(--highlight) 55%, var(--border));
+  margin-inline: 0;
+  padding: 0.15rem 0;
+  padding-inline-start: 0.85rem;
+  border-inline-start: 3px solid
+    color-mix(in srgb, var(--highlight) 55%, var(--border));
   color: var(--text-muted);
 }
 
@@ -195,7 +221,7 @@
 
 .prose :global(ul[data-type="taskList"]) {
   list-style: none;
-  padding-left: 0.15rem;
+  padding-inline-start: 0.15rem;
 }
 
 .prose :global(ul[data-type="taskList"] li) {
@@ -218,11 +244,26 @@
 .prose :global(td) {
   border: 1px solid var(--border);
   padding: 0.4rem 0.55rem;
-  text-align: left;
+  text-align: start;
   min-width: 2.5rem;
 }
 
 .prose :global(th) {
   background: var(--surface);
   font-weight: 600;
+}
+
+@media (min-width: 880px) {
+  .page {
+    max-width: 42rem;
+    width: 100%;
+    margin-inline: auto;
+  }
+
+  .toolbar {
+    max-width: 42rem;
+    width: 100%;
+    margin-inline: auto;
+    border-radius: 14px 14px 0 0;
+  }
 }

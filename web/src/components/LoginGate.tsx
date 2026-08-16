@@ -19,6 +19,7 @@ import {
   type TelegramWidgetPayload,
   reportAuthProbe,
 } from "@/lib/api";
+import { BrandMark } from "@/components/BrandMark";
 import { getWebApp } from "@/lib/telegram";
 import styles from "./LoginGate.module.css";
 
@@ -224,7 +225,7 @@ export function LoginGate({ onAuthed }: Props) {
     <div className={styles.gate}>
       <div className={styles.card}>
         <div className={styles.brand}>
-          <span className={styles.mark} aria-hidden />
+          <BrandMark size={56} className={styles.mark} alt="Biblique" />
           <h1 className={styles.title}>Biblique</h1>
           <p className={styles.sub}>
             Sign in with Telegram once. Optionally add a username and password

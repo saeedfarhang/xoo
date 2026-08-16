@@ -28,15 +28,15 @@
 .brand {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  align-items: flex-start;
+  gap: 0.85rem;
 }
 
 .mark {
-  width: 14px;
-  height: 14px;
-  border-radius: 3px;
-  background: linear-gradient(135deg, var(--highlight), #ff9a3c);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--highlight) 18%, transparent);
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+  display: block;
 }
 
 .title {

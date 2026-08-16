@@ -4,6 +4,7 @@
   line-height: 1.6;
   word-wrap: break-word;
   overflow-wrap: anywhere;
+  margin: 0 2rem;
 }
 
 .mdEmpty {
@@ -52,7 +53,8 @@
 
 .md ul,
 .md ol {
-  padding-left: 1.35rem;
+  padding-inline-start: 1.35rem;
+  padding-inline-end: 0;
 }
 
 .md li + li {
@@ -82,9 +84,11 @@
 }
 
 .md blockquote {
-  margin-left: 0;
-  padding: 0.15rem 0 0.15rem 0.85rem;
-  border-left: 3px solid color-mix(in srgb, var(--highlight) 55%, var(--border));
+  margin-inline: 0;
+  padding: 0.15rem 0;
+  padding-inline-start: 0.85rem;
+  border-inline-start: 3px solid
+    color-mix(in srgb, var(--highlight) 55%, var(--border));
   color: var(--text-muted);
 }
 
@@ -128,7 +132,7 @@
 .md td {
   border: 1px solid var(--border);
   padding: 0.4rem 0.55rem;
-  text-align: left;
+  text-align: start;
 }
 
 .md th {
@@ -143,5 +147,5 @@
 }
 
 .md input[type="checkbox"] {
-  margin-right: 0.4rem;
+  margin-inline-end: 0.4rem;
 }

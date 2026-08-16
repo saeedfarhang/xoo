@@ -6,6 +6,11 @@ import "@/styles/xooshe.css";
 export const metadata: Metadata = {
   title: "Biblique",
   description: "Notes and checklists in Telegram",
+  applicationName: "Biblique",
+  icons: {
+    icon: [{ url: "/brand/biblique-mark.svg", type: "image/svg+xml" }],
+    apple: "/brand/biblique-mark.svg",
+  },
 };
 
 export const viewport: Viewport = {

@@ -29,7 +29,41 @@ export type ChecklistItem = {
   updated_at: string;
 };
 
-export type NotifyOffset = "at_due" | "15m" | "1h" | "1d";
+export type NotifyOffset = "at_due" | "1h" | "1d" | `${number}m`;
+
+export const NOTIFY_LEAD_STEP = 5;
+export const NOTIFY_LEAD_MAX = 180;
+
+export function leadMinutesFromOffsets(offsets: string[] | undefined): number {
+  if (!offsets) return 0;
+  for (const o of offsets) {
+    const m = /^(\d+)m$/.exec(o);
+    if (!m) continue;
+    const n = Number(m[1]);
+    if (n >= NOTIFY_LEAD_STEP && n <= NOTIFY_LEAD_MAX) return n;
+  }
+  return 0;
+}
+
+export function withLeadMinutes(
+  offsets: string[],
+  minutes: number,
+): NotifyOffset[] {
+  const named: NotifyOffset[] = offsets.filter(
+    (o) => o === "at_due" || o === "1h" || o === "1d",
+  );
+  if (minutes >= NOTIFY_LEAD_STEP) {
+    const snapped = Math.min(
+      NOTIFY_LEAD_MAX,
+      Math.max(
+        NOTIFY_LEAD_STEP,
+        Math.round(minutes / NOTIFY_LEAD_STEP) * NOTIFY_LEAD_STEP,
+      ),
+    );
+    named.push(`${snapped}m`);
+  }
+  return named;
+}
 
 export type Checklist = {
   id: string;
@@ -349,6 +383,15 @@ export const client = {
     api<ChecklistItem>(`/api/checklists/${checklistId}/items`, {
       method: "POST",
       body: JSON.stringify(input),
+    }),
+  reorderItems: (
+    checklistId: string,
+    itemIds: string[],
+    scope?: ApplyScope,
+  ) =>
+    api<ChecklistItem[]>(`/api/checklists/${checklistId}/items/reorder`, {
+      method: "POST",
+      body: JSON.stringify({ item_ids: itemIds, apply_scope: scope }),
     }),
   updateItem: (checklistId: string, itemId: string, patch: ItemInput) =>
     api<ChecklistItem>(`/api/checklists/${checklistId}/items/${itemId}`, {

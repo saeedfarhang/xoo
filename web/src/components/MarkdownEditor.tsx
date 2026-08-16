@@ -29,6 +29,8 @@ type Props = {
   onChange: (next: string) => void;
   placeholder?: string;
   id?: string;
+  header?: ReactNode;
+  dir?: "ltr" | "rtl";
 };
 
 type Tool = {
@@ -97,6 +99,8 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, Props>(
       onChange,
       placeholder = "Start writing…",
       id = "note-body",
+      header,
+      dir = "ltr",
     },
     ref,
   ) {
@@ -256,6 +260,10 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, Props>(
 
     return (
       <div className={styles.wrap}>
+        <div className={styles.page} dir={dir}>
+          {header}
+          <EditorContent editor={editor} className={styles.surface} />
+        </div>
         <div
           className={styles.toolbar}
           role="toolbar"
@@ -286,8 +294,17 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, Props>(
               </div>
             ))}
           </div>
+          {editor?.isFocused ? (
+            <button
+              type="button"
+              className={styles.done}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => editor.commands.blur()}
+            >
+              Done
+            </button>
+          ) : null}
         </div>
-        <EditorContent editor={editor} className={styles.surface} />
       </div>
     );
   },
