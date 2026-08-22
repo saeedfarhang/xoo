@@ -26,11 +26,12 @@ import {
   NOTIFY_OPTIONS,
   WEEKDAY_LABELS,
   browserTZ,
+  formatScheduleSummary,
   localToday,
   ordinal,
 } from "./format";
 import { ChecklistItemList } from "./ChecklistItemList";
-import { ClockIcon } from "./icons";
+import { ChevronIcon, ClockIcon } from "./icons";
 import { LinkedDayNav } from "./LinkedDayNav";
 import { ListSkeleton } from "./ListSkeleton";
 import { MinuteStepper } from "./MinuteStepper";
@@ -54,6 +55,7 @@ export function ChecklistEditor({
   const [items, setItems] = useState<ChecklistItem[]>([]);
   const [dueDate, setDueDate] = useState("");
   const [showDue, setShowDue] = useState(false);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
   const [repeatRule, setRepeatRule] = useState<RepeatRule>("none");
   const [weekdays, setWeekdays] = useState<number[]>([]);
   const [monthDays, setMonthDays] = useState<number[]>([]);
@@ -508,14 +510,17 @@ export function ChecklistEditor({
     kind: "daily" | "shopping" | "reminder" | "weekly" | "monthly",
   ) => {
     setMetaDirty(true);
+    if (kind === "shopping") {
+      setRepeatRule("none");
+      if (!title.trim()) setTitle("Shopping");
+      return;
+    }
+    setScheduleOpen(true);
     if (kind === "daily") {
       setRepeatRule("daily");
       setShowDue(true);
       if (!dueDate) setDueDate(localToday());
       if (!title.trim()) setTitle("Daily tasks");
-    } else if (kind === "shopping") {
-      setRepeatRule("none");
-      if (!title.trim()) setTitle("Shopping");
     } else if (kind === "reminder") {
       setRepeatRule("none");
       setShowDue(true);
@@ -542,6 +547,13 @@ export function ChecklistEditor({
   const total = items.length;
   const pct = total === 0 ? 0 : Math.round((done / total) * 100);
   const repeating = repeatRule !== "none";
+  const scheduleSummary = formatScheduleSummary({
+    dueDate,
+    repeatRule,
+    weekdays,
+    monthDays,
+    notifyEnabled,
+  });
 
   if (loading) {
     return <ListSkeleton />;
@@ -618,263 +630,304 @@ export function ChecklistEditor({
         />
       ) : null}
 
-      {repeating || list?.series_id ? (
-        <div className={styles.applyCard}>
-          <div className={styles.applySeg} role="group" aria-label="Apply to">
-            {(
-              [
-                ["this", "This day"],
-                ["future", "This and later"],
-                ["series", "All days"],
-              ] as const
-            ).map(([value, label]) => (
-              <button
-                key={value}
-                type="button"
-                className={`${styles.repeatBtn} ${applyScope === value ? styles.repeatBtnOn : ""}`}
-                onClick={() => setApplyScope(value)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <p className={styles.scheduleHint}>
-            {applyScope === "this"
-              ? "Repeat, reminders, and items change on this day only. Checking off stays per day."
-              : applyScope === "future"
-                ? "Repeat, reminders, and items update this day and later linked days. Checking off stays per day."
-                : "Repeat, reminders, and items update every linked day. Checking off stays per day."}
-          </p>
-        </div>
-      ) : null}
-
       <div className={styles.scheduleCard}>
-        {showDue ? (
-          <div className={styles.scheduleRow}>
-            <label className={styles.scheduleField}>
-              <span>{repeating ? "Start date" : "Date"}</span>
-              <input
-                type="date"
-                className={styles.scheduleInput}
-                value={dueDate}
-                onChange={(e) => {
-                  setDueDate(e.target.value);
-                  setMetaDirty(true);
-                }}
-              />
-            </label>
-            {repeating ? null : (
+        <button
+          type="button"
+          className={styles.scheduleHead}
+          aria-expanded={scheduleOpen}
+          onClick={() => {
+            hapticSelect();
+            setScheduleOpen((v) => !v);
+          }}
+        >
+          <ClockIcon />
+          <span className={styles.scheduleHeadText}>
+            <span className={styles.scheduleHeadLabel}>Schedule</span>
+            <span className={styles.scheduleHeadMeta}>
+              {scheduleSummary || "Date, repeat & reminders"}
+            </span>
+          </span>
+          <span
+            className={`${styles.scheduleChevron} ${scheduleOpen ? styles.scheduleChevronOpen : ""}`}
+          >
+            <ChevronIcon dir="right" />
+          </span>
+        </button>
+
+        {scheduleOpen ? (
+          <div className={styles.scheduleBody}>
+            {repeating || list?.series_id ? (
+              <div className={styles.applyCard}>
+                <div
+                  className={styles.applySeg}
+                  role="group"
+                  aria-label="Apply to"
+                >
+                  {(
+                    [
+                      ["this", "This day"],
+                      ["future", "This and later"],
+                      ["series", "All days"],
+                    ] as const
+                  ).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      className={`${styles.repeatBtn} ${applyScope === value ? styles.repeatBtnOn : ""}`}
+                      onClick={() => setApplyScope(value)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <p className={styles.scheduleHint}>
+                  {applyScope === "this"
+                    ? "This day only. Checking off stays per day."
+                    : applyScope === "future"
+                      ? "This day and later. Checking off stays per day."
+                      : "Every linked day. Checking off stays per day."}
+                </p>
+              </div>
+            ) : null}
+
+            {showDue ? (
+              <div className={styles.scheduleRow}>
+                <label className={styles.scheduleField}>
+                  <span>{repeating ? "Start date" : "Date"}</span>
+                  <input
+                    type="date"
+                    className={styles.scheduleInput}
+                    value={dueDate}
+                    onChange={(e) => {
+                      setDueDate(e.target.value);
+                      setMetaDirty(true);
+                    }}
+                  />
+                </label>
+                {repeating ? null : (
+                  <button
+                    type="button"
+                    className={styles.clearChip}
+                    onClick={() => {
+                      setDueDate("");
+                      setShowDue(false);
+                      setMetaDirty(true);
+                    }}
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            ) : (
               <button
                 type="button"
-                className={styles.clearChip}
+                className={styles.revealSchedule}
                 onClick={() => {
-                  setDueDate("");
-                  setShowDue(false);
-                  setMetaDirty(true);
+                  hapticSelect();
+                  setShowDue(true);
                 }}
               >
-                Clear
+                <ClockIcon />
+                <span>Add date</span>
               </button>
             )}
-          </div>
-        ) : (
-          <button
-            type="button"
-            className={styles.revealSchedule}
-            onClick={() => {
-              hapticSelect();
-              setShowDue(true);
-            }}
-          >
-            <ClockIcon />
-            <span>Add date</span>
-          </button>
-        )}
 
-        <div className={styles.repeatSeg} role="group" aria-label="Repeat">
-          {(
-            [
-              ["none", "Off"],
-              ["daily", "Daily"],
-              ["weekly", "Weekly"],
-              ["monthly", "Monthly"],
-              ["weekdays", "Custom"],
-            ] as const
-          ).map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              className={`${styles.repeatBtn} ${repeatRule === value ? styles.repeatBtnOn : ""}`}
-              onClick={() => setRule(value)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        {repeatRule === "weekly" ? (
-          <div className={styles.weekdayRow} role="group" aria-label="Weekdays">
-            {WEEKDAY_LABELS.map((label, day) => (
-              <button
-                key={label}
-                type="button"
-                className={`${styles.weekdayBtn} ${weekdays.includes(day) ? styles.weekdayBtnOn : ""}`}
-                onClick={() => toggleWeekday(day)}
-                aria-pressed={weekdays.includes(day)}
-              >
-                {label[0]}
-              </button>
-            ))}
-          </div>
-        ) : null}
-
-        {repeatRule === "monthly" && dueDate ? (
-          <p className={styles.scheduleHint}>
-            Repeats on the {ordinal(new Date(`${dueDate}T12:00:00`).getDate())}{" "}
-            of each month. Shorter months use the last day.
-          </p>
-        ) : null}
-
-        {repeatRule === "weekdays" ? (
-          <>
-            <div
-              className={styles.monthDayRow}
-              role="group"
-              aria-label="Days of month"
-            >
-              {Array.from({ length: 31 }, (_, i) => i + 1).map((day) => (
-                <button
-                  key={day}
-                  type="button"
-                  className={`${styles.weekdayBtn} ${monthDays.includes(day) ? styles.weekdayBtnOn : ""}`}
-                  onClick={() => toggleMonthDay(day)}
-                  aria-pressed={monthDays.includes(day)}
-                >
-                  {day}
-                </button>
-              ))}
+            <div className={styles.repeatBlock}>
+              <p className={styles.scheduleSectionLabel}>Repeat</p>
+              <div className={styles.repeatSeg} role="group" aria-label="Repeat">
+                {(
+                  [
+                    ["none", "Off"],
+                    ["daily", "Daily"],
+                    ["weekly", "Weekly"],
+                    ["monthly", "Monthly"],
+                    ["weekdays", "Custom"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className={`${styles.repeatBtn} ${repeatRule === value ? styles.repeatBtnOn : ""}`}
+                    onClick={() => setRule(value)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
-            <p className={styles.scheduleHint}>
-              Pick days of the month. 29–31 fall on the last day in shorter
-              months.
-            </p>
-          </>
-        ) : null}
 
-        {repeating ? (
-          <div className={styles.durationBlock}>
-            <p className={styles.scheduleHint}>How long should this repeat?</p>
-            <div
-              className={styles.durationRow}
-              role="group"
-              aria-label="Duration"
-            >
-              {DURATION_PRESETS.map(({ days, label }) => (
-                <button
-                  key={days}
-                  type="button"
-                  className={`${styles.notifyChip} ${durationDays === days ? styles.notifyChipOn : ""}`}
-                  aria-pressed={durationDays === days}
-                  onClick={() => {
-                    setDurationDays(days);
-                    setMetaDirty(true);
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : null}
-
-        <div className={styles.notifyBlock}>
-          <label className={styles.notifyToggle}>
-            <input
-              type="checkbox"
-              checked={notifyEnabled}
-              onChange={(e) => {
-                const on = e.target.checked;
-                const offsets =
-                  on && notifyOffsets.length === 0
-                    ? (["at_due"] as NotifyOffset[])
-                    : notifyOffsets;
-                setNotifyEnabled(on);
-                if (on && notifyOffsets.length === 0) {
-                  setNotifyOffsets(["at_due"]);
-                }
-                setMetaDirty(true);
-                void persistNotify(on, on ? offsets : []);
-              }}
-            />
-            <span>Notify me on Telegram</span>
-          </label>
-          {notifyEnabled ? (
-            <>
+            {repeatRule === "weekly" ? (
               <div
-                className={styles.notifyOffsets}
+                className={styles.weekdayRow}
                 role="group"
-                aria-label="Reminder times"
+                aria-label="Weekdays"
               >
-                {NOTIFY_OPTIONS.map(({ key, label }) => {
-                  const on = notifyOffsets.includes(key);
-                  return (
+                {WEEKDAY_LABELS.map((label, day) => (
+                  <button
+                    key={label}
+                    type="button"
+                    className={`${styles.weekdayBtn} ${weekdays.includes(day) ? styles.weekdayBtnOn : ""}`}
+                    onClick={() => toggleWeekday(day)}
+                    aria-pressed={weekdays.includes(day)}
+                  >
+                    {label[0]}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            {repeatRule === "monthly" && dueDate ? (
+              <p className={styles.scheduleHint}>
+                Repeats on the{" "}
+                {ordinal(new Date(`${dueDate}T12:00:00`).getDate())} of each
+                month. Shorter months use the last day.
+              </p>
+            ) : null}
+
+            {repeatRule === "weekdays" ? (
+              <>
+                <div
+                  className={styles.monthDayRow}
+                  role="group"
+                  aria-label="Days of month"
+                >
+                  {Array.from({ length: 31 }, (_, i) => i + 1).map((day) => (
                     <button
-                      key={key}
+                      key={day}
                       type="button"
-                      className={`${styles.notifyChip} ${on ? styles.notifyChipOn : ""}`}
-                      aria-pressed={on}
+                      className={`${styles.weekdayBtn} ${monthDays.includes(day) ? styles.weekdayBtnOn : ""}`}
+                      onClick={() => toggleMonthDay(day)}
+                      aria-pressed={monthDays.includes(day)}
+                    >
+                      {day}
+                    </button>
+                  ))}
+                </div>
+                <p className={styles.scheduleHint}>
+                  Pick days of the month. 29–31 fall on the last day in shorter
+                  months.
+                </p>
+              </>
+            ) : null}
+
+            {repeating ? (
+              <div className={styles.durationBlock}>
+                <p className={styles.scheduleHint}>
+                  How long should this repeat?
+                </p>
+                <div
+                  className={styles.durationRow}
+                  role="group"
+                  aria-label="Duration"
+                >
+                  {DURATION_PRESETS.map(({ days, label }) => (
+                    <button
+                      key={days}
+                      type="button"
+                      className={`${styles.notifyChip} ${durationDays === days ? styles.notifyChipOn : ""}`}
+                      aria-pressed={durationDays === days}
                       onClick={() => {
-                        const lead = leadMinutesFromOffsets(notifyOffsets);
-                        const named = notifyOffsets.filter(
-                          (o) => o === "at_due" || o === "1h" || o === "1d",
-                        ) as Array<"at_due" | "1h" | "1d">;
-                        const nextNamed = named.includes(key)
-                          ? named.filter((o) => o !== key)
-                          : [...named, key];
-                        const merged = withLeadMinutes(nextNamed, lead);
-                        const offsets: NotifyOffset[] = merged.length
-                          ? merged
-                          : ["at_due"];
+                        setDurationDays(days);
                         setMetaDirty(true);
-                        setNotifyOffsets(offsets);
-                        void persistNotify(true, offsets);
                       }}
                     >
                       {label}
                     </button>
-                  );
-                })}
+                  ))}
+                </div>
               </div>
-              <MinuteStepper
-                value={leadMinutesFromOffsets(notifyOffsets)}
-                onChange={(minutes) => {
-                  const next = withLeadMinutes(notifyOffsets, minutes);
-                  const offsets = (
-                    next.length ? next : (["at_due"] as NotifyOffset[])
-                  ) as NotifyOffset[];
-                  setMetaDirty(true);
-                  setNotifyOffsets(offsets);
-                  queuePersistNotify(true, offsets);
-                }}
-              />
-              <p className={styles.scheduleHint}>
-                Uses this list&apos;s date and each item&apos;s time. Lists
-                without item times notify at 09:00. Done items are skipped.
-                Open @biblique_bbot with /start once so Telegram can DM you.
-              </p>
-            </>
-          ) : null}
-        </div>
+            ) : null}
 
-        {metaDirty ? (
-          <button
-            type="button"
-            className={styles.primaryBtn}
-            disabled={saving}
-            onClick={() => void saveMeta()}
-          >
-            {saving ? "Saving…" : "Save schedule"}
-          </button>
+            <div className={styles.notifyBlock}>
+              <label className={styles.notifyToggle}>
+                <input
+                  type="checkbox"
+                  checked={notifyEnabled}
+                  onChange={(e) => {
+                    const on = e.target.checked;
+                    const offsets =
+                      on && notifyOffsets.length === 0
+                        ? (["at_due"] as NotifyOffset[])
+                        : notifyOffsets;
+                    setNotifyEnabled(on);
+                    if (on && notifyOffsets.length === 0) {
+                      setNotifyOffsets(["at_due"]);
+                    }
+                    setMetaDirty(true);
+                    void persistNotify(on, on ? offsets : []);
+                  }}
+                />
+                <span>Notify me on Telegram</span>
+              </label>
+              {notifyEnabled ? (
+                <>
+                  <div
+                    className={styles.notifyOffsets}
+                    role="group"
+                    aria-label="Reminder times"
+                  >
+                    {NOTIFY_OPTIONS.map(({ key, label }) => {
+                      const on = notifyOffsets.includes(key);
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          className={`${styles.notifyChip} ${on ? styles.notifyChipOn : ""}`}
+                          aria-pressed={on}
+                          onClick={() => {
+                            const lead = leadMinutesFromOffsets(notifyOffsets);
+                            const named = notifyOffsets.filter(
+                              (o) => o === "at_due" || o === "1h" || o === "1d",
+                            ) as Array<"at_due" | "1h" | "1d">;
+                            const nextNamed = named.includes(key)
+                              ? named.filter((o) => o !== key)
+                              : [...named, key];
+                            const merged = withLeadMinutes(nextNamed, lead);
+                            const offsets: NotifyOffset[] = merged.length
+                              ? merged
+                              : ["at_due"];
+                            setMetaDirty(true);
+                            setNotifyOffsets(offsets);
+                            void persistNotify(true, offsets);
+                          }}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <MinuteStepper
+                    value={leadMinutesFromOffsets(notifyOffsets)}
+                    onChange={(minutes) => {
+                      const next = withLeadMinutes(notifyOffsets, minutes);
+                      const offsets = (
+                        next.length ? next : (["at_due"] as NotifyOffset[])
+                      ) as NotifyOffset[];
+                      setMetaDirty(true);
+                      setNotifyOffsets(offsets);
+                      queuePersistNotify(true, offsets);
+                    }}
+                  />
+                  <p className={styles.scheduleHint}>
+                    Uses this list&apos;s date and each item&apos;s time. Lists
+                    without item times notify at 09:00. Done items are skipped.
+                    Open @biblique_bbot with /start once so Telegram can DM you.
+                  </p>
+                </>
+              ) : null}
+            </div>
+
+            {metaDirty ? (
+              <button
+                type="button"
+                className={styles.primaryBtn}
+                disabled={saving}
+                onClick={() => void saveMeta()}
+              >
+                {saving ? "Saving…" : "Save schedule"}
+              </button>
+            ) : null}
+          </div>
         ) : null}
       </div>
 
@@ -938,7 +991,7 @@ export function ChecklistEditor({
           />
           <button
             type="button"
-            className={styles.scheduleToggle}
+            className={`${styles.scheduleToggle} ${showNewItemDue ? styles.scheduleToggleOn : ""}`}
             onClick={() => {
               hapticSelect();
               setShowNewItemDue((v) => {
@@ -953,6 +1006,7 @@ export function ChecklistEditor({
             title={showNewItemDue ? "Hide time" : "Add time"}
           >
             <ClockIcon />
+            <span className={styles.scheduleToggleLabel}>Time</span>
           </button>
           <button
             type="submit"

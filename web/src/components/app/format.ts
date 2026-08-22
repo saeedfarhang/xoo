@@ -1,4 +1,4 @@
-import type { Checklist } from "@/lib/api";
+import type { Checklist, RepeatRule } from "@/lib/api";
 
 export const NOTIFY_OPTIONS: { key: "at_due" | "1h" | "1d"; label: string }[] = [
   { key: "at_due", label: "At due" },
@@ -124,6 +124,42 @@ export function formatRepeatBadge(c: Checklist): string | null {
     return `Custom · ${days.join("·")}`;
   }
   return null;
+}
+
+export function formatScheduleSummary(opts: {
+  dueDate: string;
+  repeatRule: RepeatRule;
+  weekdays: number[];
+  monthDays: number[];
+  notifyEnabled: boolean;
+}): string {
+  const parts: string[] = [];
+  if (opts.repeatRule === "daily") {
+    parts.push("Daily");
+  } else if (opts.repeatRule === "weekly") {
+    const labels = opts.weekdays
+      .map((d) => WEEKDAY_LABELS[d])
+      .filter(Boolean);
+    parts.push(labels.length ? `Weekly · ${labels.join(", ")}` : "Weekly");
+  } else if (opts.repeatRule === "monthly") {
+    if (opts.dueDate) {
+      const n = new Date(`${opts.dueDate}T12:00:00`).getDate();
+      parts.push(Number.isNaN(n) ? "Monthly" : `Monthly · ${ordinal(n)}`);
+    } else {
+      parts.push("Monthly");
+    }
+  } else if (opts.repeatRule === "weekdays") {
+    parts.push(
+      opts.monthDays.length
+        ? `Custom · ${opts.monthDays.join("·")}`
+        : "Custom",
+    );
+  } else if (opts.dueDate) {
+    const chip = formatDueChip(opts.dueDate, null);
+    if (chip) parts.push(chip);
+  }
+  if (opts.notifyEnabled) parts.push("Notify");
+  return parts.join(" · ");
 }
 
 export function localToday(): string {

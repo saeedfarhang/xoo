@@ -1173,10 +1173,83 @@
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
-  padding: 0.85rem 0.9rem;
+  padding: 0.35rem 0.55rem;
   border: 1px solid var(--border);
   border-radius: 14px;
   background: color-mix(in srgb, var(--bg-elevated) 90%, transparent);
+}
+
+.scheduleHead {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  padding: 0.45rem 0.35rem;
+  min-height: 48px;
+  border-radius: 10px;
+}
+
+.scheduleHead:hover {
+  background: color-mix(in srgb, var(--highlight) 6%, transparent);
+}
+
+.scheduleHeadText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+}
+
+.scheduleHeadLabel {
+  font-weight: 650;
+  font-size: 0.92rem;
+  letter-spacing: -0.02em;
+}
+
+.scheduleHeadMeta {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scheduleChevron {
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  transition: transform 0.15s ease;
+}
+
+.scheduleChevronOpen {
+  transform: rotate(90deg);
+}
+
+.scheduleBody {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.15rem 0.35rem 0.65rem;
+}
+
+.scheduleSectionLabel {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.repeatBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
 }
 
 .revealSchedule {
@@ -1258,18 +1331,14 @@
 }
 
 .applySeg {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 0.3rem;
-  padding: 3px;
-  border-radius: 12px;
-  background: var(--surface);
-  border: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
 }
 
 .applySeg .repeatBtn {
-  font-size: 0.72rem;
-  padding: 0.45rem 0.1rem;
+  font-size: 0.8rem;
+  padding: 0.45rem 0.7rem;
 }
 
 .presetRow {
@@ -1473,31 +1542,27 @@
 }
 
 .repeatSeg {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 0.2rem;
-  padding: 3px;
-  border-radius: 12px;
-  background: var(--surface);
-  border: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
 }
 
 .repeatBtn {
-  border: none;
+  border: 1px solid var(--border);
   background: transparent;
   color: var(--text-muted);
-  border-radius: 9px;
-  padding: 0.5rem 0.1rem;
+  border-radius: 999px;
+  padding: 0.5rem 0.8rem;
   min-height: 40px;
   cursor: pointer;
-  font-size: 0.68rem;
-  font-weight: 500;
+  font-size: 0.82rem;
+  font-weight: 600;
 }
 
 .repeatBtnOn {
-  background: var(--bg-elevated);
+  background: color-mix(in srgb, var(--highlight) 14%, transparent);
   color: var(--text);
-  border: 1px solid color-mix(in srgb, var(--highlight) 35%, var(--border));
+  border-color: color-mix(in srgb, var(--highlight) 45%, var(--border));
 }
 
 .weekdayRow,
@@ -1702,23 +1767,49 @@
 }
 
 .scheduleToggle {
-  border: none;
+  border: 1px solid var(--border);
   background: transparent;
   color: var(--text-muted);
-  width: 40px;
+  min-width: 40px;
   height: 40px;
+  padding: 0 0.65rem;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 0.3rem;
   border-radius: 10px;
   cursor: pointer;
   flex-shrink: 0;
 }
 
+.scheduleToggleLabel {
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
 .scheduleToggle:hover,
-.scheduleToggle[aria-expanded="true"] {
+.scheduleToggle[aria-expanded="true"],
+.scheduleToggleOn {
   color: var(--highlight);
   background: color-mix(in srgb, var(--highlight) 10%, transparent);
+  border-color: color-mix(in srgb, var(--highlight) 40%, var(--border));
+}
+
+.checkRow .scheduleToggle {
+  border: none;
+  padding: 0;
+  width: 40px;
+  min-width: 40px;
+}
+
+@media (max-width: 380px) {
+  .scheduleToggleLabel {
+    display: none;
+  }
+
+  .leadRow {
+    flex-wrap: wrap;
+  }
 }
 
 .skeleton {
