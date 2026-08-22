@@ -1,7 +1,11 @@
-# Pre-built API + web only (no Postgres, nginx, or image builds).
+# Restricted app stack: web + app API (no Postgres, nginx, or image builds).
 # Usage: docker compose -f docker-compose.apps.yml up -d
 #
-# Required in .env: BOT_TOKEN, AUTH_SECRET, DATABASE_URL
+# For a split deploy, set ENABLE_BOT=false here and run docker-compose.telegram.yml
+# on a host that can reach api.telegram.org. Both APIs must share DATABASE_URL
+# and AUTH_SECRET. Bake NEXT_PUBLIC_TELEGRAM_API_URL into the web image.
+#
+# Required in .env: AUTH_SECRET, DATABASE_URL
 # DATABASE_URL must reach Postgres from these containers (not localhost).
 
 services:
@@ -19,10 +23,9 @@ services:
       CORS_ORIGIN: ${CORS_ORIGIN:-https://biblique.xooshe.app}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       DEV_MODE: ${DEV_MODE:-false}
+      ENABLE_BOT: ${ENABLE_BOT:-}
       TELEGRAM_AUTH_MAX_AGE: ${TELEGRAM_AUTH_MAX_AGE:-24h}
       TELEGRAM_LINK_TTL: ${TELEGRAM_LINK_TTL:-168h}
-      WEBHOOK_URL: ${WEBHOOK_URL:-}
-      WEBHOOK_PATH: ${WEBHOOK_PATH:-}
     ports:
       - "${API_PORT:-8080}:8080"
 
@@ -36,6 +39,7 @@ services:
       HOSTNAME: "0.0.0.0"
       PORT: "3000"
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://biblique-api.xooshe.app}
+      NEXT_PUBLIC_TELEGRAM_API_URL: ${NEXT_PUBLIC_TELEGRAM_API_URL:-}
       NEXT_PUBLIC_DEV_MODE: ${NEXT_PUBLIC_DEV_MODE:-false}
       NEXT_PUBLIC_BOT_USERNAME: ${NEXT_PUBLIC_BOT_USERNAME:-}
       API_PROXY_TARGET: ${API_PROXY_TARGET:-http://api:8080}

@@ -282,21 +282,42 @@ func decodeOffsets(ns sql.NullString) []string {
 func normalizeOffsets(offsets []string) []string {
 	allowed := map[string]bool{
 		models.NotifyAtDue: true,
-		models.Notify15m:   true,
 		models.Notify1h:    true,
 		models.Notify1d:    true,
 	}
 	seen := map[string]bool{}
 	var out []string
+	var lead string
 	for _, o := range offsets {
 		o = strings.TrimSpace(o)
-		if !allowed[o] || seen[o] {
+		if o == "" || seen[o] {
 			continue
 		}
-		seen[o] = true
-		out = append(out, o)
+		if allowed[o] {
+			seen[o] = true
+			out = append(out, o)
+			continue
+		}
+		if n, ok := leadMinutes(o); ok {
+			lead = fmt.Sprintf("%dm", n)
+			seen[o] = true
+		}
+	}
+	if lead != "" {
+		out = append(out, lead)
 	}
 	return out
+}
+
+func leadMinutes(key string) (int, bool) {
+	if !strings.HasSuffix(key, "m") {
+		return 0, false
+	}
+	n, err := strconv.Atoi(strings.TrimSuffix(key, "m"))
+	if err != nil || n < 5 || n > 180 || n%5 != 0 {
+		return 0, false
+	}
+	return n, true
 }
 
 func clampHorizon(h int) int {
@@ -1391,6 +1412,116 @@ WHERE id=? AND checklist_id=?`,
 			return err
 		}
 		_, _ = s.exec(`UPDATE checklists SET updated_at=? WHERE id=?`, fmtTime(nowTS), t.checklistID)
+	}
+	return nil
+}
+
+func (s *Store) ReorderItems(userID int64, checklistID string, ids []string, applyScope *string) ([]models.ChecklistItem, error) {
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("item_ids required")
+	}
+	parent, err := s.GetChecklist(userID, checklistID)
+	if err != nil {
+		return nil, err
+	}
+	current, err := s.listItems(checklistID)
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) != len(current) {
+		return nil, fmt.Errorf("item_ids must include every item")
+	}
+	byID := make(map[string]models.ChecklistItem, len(current))
+	for _, it := range current {
+		byID[it.ID] = it
+	}
+	seen := make(map[string]struct{}, len(ids))
+	ordered := make([]models.ChecklistItem, 0, len(ids))
+	t := now()
+	for i, id := range ids {
+		it, ok := byID[id]
+		if !ok {
+			return nil, fmt.Errorf("unknown item")
+		}
+		if _, dup := seen[id]; dup {
+			return nil, fmt.Errorf("duplicate item")
+		}
+		seen[id] = struct{}{}
+		if it.TemplateItemKey == nil {
+			k := uuid.NewString()
+			it.TemplateItemKey = &k
+			if _, err := s.exec(`UPDATE checklist_items SET template_item_key=? WHERE id=?`, k, it.ID); err != nil {
+				return nil, err
+			}
+		}
+		it.Position = i
+		it.UpdatedAt = t
+		if _, err := s.exec(
+			`UPDATE checklist_items SET position=?, updated_at=? WHERE id=? AND checklist_id=?`,
+			i, fmtTime(t), it.ID, checklistID,
+		); err != nil {
+			return nil, err
+		}
+		ordered = append(ordered, it)
+	}
+	_, _ = s.exec(`UPDATE checklists SET updated_at=? WHERE id=?`, fmtTime(t), checklistID)
+
+	scope := models.NormalizeApplyScope(applyScope, models.ScopeFuture)
+	if parent.SeriesID != nil && parent.OccurrenceDate != nil && scope != models.ScopeThis {
+		if err := s.propagateReorder(userID, parent, ordered, scope); err != nil {
+			return nil, err
+		}
+	}
+	return ordered, nil
+}
+
+func (s *Store) propagateReorder(userID int64, parent *models.Checklist, ordered []models.ChecklistItem, scope string) error {
+	nowTS := now()
+	for _, src := range ordered {
+		if src.TemplateItemKey == nil {
+			continue
+		}
+		q := `
+SELECT c.id, i.id
+FROM checklists c
+JOIN checklist_items i ON i.checklist_id = c.id AND i.template_item_key = ?
+WHERE c.series_id=? AND c.user_id=? AND c.id != ?`
+		args := []any{*src.TemplateItemKey, *parent.SeriesID, userID, parent.ID}
+		if scope != models.ScopeSeries && parent.OccurrenceDate != nil {
+			q += ` AND c.occurrence_date > ?`
+			args = append(args, *parent.OccurrenceDate)
+		}
+		rows, err := s.query(q, args...)
+		if err != nil {
+			return err
+		}
+		type target struct {
+			checklistID string
+			itemID      string
+		}
+		var targets []target
+		for rows.Next() {
+			var t target
+			if err := rows.Scan(&t.checklistID, &t.itemID); err != nil {
+				rows.Close()
+				return err
+			}
+			targets = append(targets, t)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		for _, t := range targets {
+			if _, err := s.exec(
+				`UPDATE checklist_items SET position=?, updated_at=? WHERE id=? AND checklist_id=?`,
+				src.Position, fmtTime(nowTS), t.itemID, t.checklistID,
+			); err != nil {
+				return err
+			}
+			_, _ = s.exec(`UPDATE checklists SET updated_at=? WHERE id=?`, fmtTime(nowTS), t.checklistID)
+		}
 	}
 	return nil
 }

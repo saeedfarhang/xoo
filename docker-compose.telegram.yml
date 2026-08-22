@@ -1,0 +1,30 @@
+# Telegram-facing API only (bot, reminders, POST /api/auth/telegram).
+# Run on a host that can reach api.telegram.org. Share DATABASE_URL + AUTH_SECRET
+# with the restricted app API (docker-compose.apps.yml).
+#
+# Usage: docker compose -f docker-compose.telegram.yml up -d
+#
+# Required in .env: BOT_TOKEN, AUTH_SECRET, DATABASE_URL, WEBAPP_URL
+
+services:
+  api:
+    image: ${API_IMAGE:-hub.xdocker.ir/xooshe/biblique-api:latest}
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      API_ADDR: ${API_ADDR:-:8080}
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL to a Postgres DSN reachable from this container}
+      AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET}
+      BOT_TOKEN: ${BOT_TOKEN:?set BOT_TOKEN}
+      WEBAPP_URL: ${WEBAPP_URL:-https://biblique.xooshe.app}
+      CORS_ORIGIN: ${CORS_ORIGIN:-https://biblique.xooshe.app}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      DEV_MODE: ${DEV_MODE:-false}
+      ENABLE_BOT: ${ENABLE_BOT:-true}
+      TELEGRAM_AUTH_MAX_AGE: ${TELEGRAM_AUTH_MAX_AGE:-24h}
+      TELEGRAM_LINK_TTL: ${TELEGRAM_LINK_TTL:-168h}
+      WEBHOOK_URL: ${WEBHOOK_URL:-}
+      WEBHOOK_PATH: ${WEBHOOK_PATH:-}
+    ports:
+      - "${TELEGRAM_API_PORT:-8080}:8080"

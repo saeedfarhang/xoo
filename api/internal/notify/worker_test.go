@@ -46,6 +46,14 @@ func TestOffsetDuration(t *testing.T) {
 	if !ok || d != 15*time.Minute {
 		t.Fatalf("got %v %v", d, ok)
 	}
+	d, ok = offsetDuration("5m")
+	if !ok || d != 5*time.Minute {
+		t.Fatalf("5m got %v %v", d, ok)
+	}
+	d, ok = offsetDuration("20m")
+	if !ok || d != 20*time.Minute {
+		t.Fatalf("20m got %v %v", d, ok)
+	}
 	if _, ok := offsetDuration("nope"); ok {
 		t.Fatal("unknown offset")
 	}

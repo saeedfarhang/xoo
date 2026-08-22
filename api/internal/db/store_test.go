@@ -304,3 +304,61 @@ func TestUntilFromStart(t *testing.T) {
 		t.Fatalf("max horizon %d", got)
 	}
 }
+
+func TestNormalizeOffsetsLeadMinutes(t *testing.T) {
+	got := normalizeOffsets([]string{"at_due", "10m", "7m", "1h", "20m"})
+	want := []string{"at_due", "1h", "20m"}
+	if len(got) != len(want) {
+		t.Fatalf("got %v want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got %v want %v", got, want)
+		}
+	}
+	if len(normalizeOffsets([]string{"15m"})) != 1 || normalizeOffsets([]string{"15m"})[0] != "15m" {
+		t.Fatalf("15m should round-trip, got %v", normalizeOffsets([]string{"15m"}))
+	}
+}
+
+func TestReorderItems(t *testing.T) {
+	s := openTestStore(t)
+	truncateAll(t, s)
+
+	uid := time.Now().UnixNano()
+	if err := s.UpsertUser(models.User{TelegramID: uid, FirstName: "Dev"}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.CreateChecklist(uid, models.ChecklistInput{Title: "Shop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var added []models.ChecklistItem
+	for _, text := range []string{"Milk", "Bread", "Eggs"} {
+		txt := text
+		it, err := s.AddItem(uid, list.ID, models.ItemInput{Text: &txt})
+		if err != nil {
+			t.Fatal(err)
+		}
+		added = append(added, *it)
+	}
+
+	ids := []string{added[2].ID, added[0].ID, added[1].ID}
+	ordered, err := s.ReorderItems(uid, list.ID, ids, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ordered) != 3 || ordered[0].Text != "Eggs" || ordered[1].Text != "Milk" || ordered[2].Text != "Bread" {
+		t.Fatalf("unexpected order: %+v", ordered)
+	}
+	got, err := s.GetChecklist(uid, list.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Items) != 3 || got.Items[0].Text != "Eggs" || got.Items[1].Text != "Milk" || got.Items[2].Text != "Bread" {
+		t.Fatalf("reload order: %+v", got.Items)
+	}
+	if _, err := s.ReorderItems(uid, list.ID, []string{added[0].ID}, nil); err == nil {
+		t.Fatal("expected incomplete item_ids to fail")
+	}
+}

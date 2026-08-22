@@ -49,6 +49,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             NEXT_PUBLIC_API_URL=${{ vars.NEXT_PUBLIC_API_URL }}
+            NEXT_PUBLIC_TELEGRAM_API_URL=${{ vars.NEXT_PUBLIC_TELEGRAM_API_URL }}
             NEXT_PUBLIC_DEV_MODE=false
           cache-from: type=gha
           cache-to: type=gha,mode=max

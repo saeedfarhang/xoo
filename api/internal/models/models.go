@@ -133,6 +133,12 @@ type ItemInput struct {
 	ApplyScope   *string `json:"apply_scope"`
 }
 
+// ReorderItemsInput sets the order of every item on a checklist.
+type ReorderItemsInput struct {
+	ItemIDs    []string `json:"item_ids"`
+	ApplyScope *string  `json:"apply_scope"`
+}
+
 // NotifyCandidate is a checklist with items loaded for the reminder worker.
 type NotifyCandidate struct {
 	Checklist Checklist

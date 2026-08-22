@@ -85,7 +85,16 @@ func (a *API) handleAuthProbe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+func (a *API) telegramAuthReady() bool {
+	t := strings.TrimSpace(a.BotToken)
+	return t != "" && t != "dev-token"
+}
+
 func (a *API) handleAuthTelegram(w http.ResponseWriter, r *http.Request) {
+	if !a.telegramAuthReady() {
+		writeError(w, http.StatusServiceUnavailable, "telegram auth unavailable")
+		return
+	}
 	if !authLimiter.Allow("tg:" + clientKey(r)) {
 		writeError(w, http.StatusTooManyRequests, "too many attempts")
 		return

@@ -137,12 +137,23 @@ export type TelegramWidgetPayload = {
 };
 
 /** Same-origin proxy (see next.config.ts rewrites) unless overridden. */
-const API_URL = (process.env.NEXT_PUBLIC_API_URL || "/backend").replace(
-  /\/$/,
-  "",
+function trimBase(url: string): string {
+  return url.replace(/\/$/, "");
+}
+
+const APP_API_URL = trimBase(process.env.NEXT_PUBLIC_API_URL || "/backend");
+/** Telegram auth / probe. Falls back to the app API (single-instance local/dev). */
+const TELEGRAM_API_URL = trimBase(
+  process.env.NEXT_PUBLIC_TELEGRAM_API_URL || APP_API_URL,
 );
 const DEV_MODE = process.env.NEXT_PUBLIC_DEV_MODE === "true";
 const TOKEN_KEY = "xoo_token";
+
+type ApiKind = "app" | "telegram";
+
+function apiBase(kind: ApiKind): string {
+  return kind === "telegram" ? TELEGRAM_API_URL : APP_API_URL;
+}
 
 export function getSessionToken(): string {
   if (typeof window === "undefined") return "";
@@ -199,7 +210,7 @@ async function parseBody(res: Response): Promise<unknown> {
 async function api<T>(
   path: string,
   options: RequestInit = {},
-  opts?: { auth?: boolean },
+  opts?: { auth?: boolean; api?: ApiKind },
 ): Promise<T> {
   const headers = new Headers(options.headers);
   headers.set("Content-Type", "application/json");
@@ -220,16 +231,17 @@ async function api<T>(
     }
   }
 
+  const base = apiBase(opts?.api ?? "app");
   let res: Response;
   try {
-    res = await fetch(`${API_URL}${path}`, {
+    res = await fetch(`${base}${path}`, {
       ...options,
       headers,
       credentials: "include",
     });
   } catch {
     throw new Error(
-      `Cannot reach API at ${API_URL}. Start the Go server (go run ./cmd/watch).`,
+      `Cannot reach API at ${base}. Start the Go server (go run ./cmd/watch).`,
     );
   }
 
@@ -264,7 +276,7 @@ export async function reportAuthProbe(probe: Record<string, unknown>) {
     await api("/api/auth/probe", {
       method: "POST",
       body: JSON.stringify(probe),
-    }, { auth: false });
+    }, { auth: false, api: "telegram" });
   } catch {
     /* logging only */
   }
@@ -278,7 +290,7 @@ export async function authTelegramLink(linkToken: string, probe?: Record<string,
         method: "POST",
         body: JSON.stringify({ link_token: linkToken, probe }),
       },
-      { auth: false },
+      { auth: false, api: "telegram" },
     ),
   );
 }
@@ -288,7 +300,7 @@ export async function authTelegramInitData(initData: string, probe?: Record<stri
     await api<AuthResponse>(
       "/api/auth/telegram",
       { method: "POST", body: JSON.stringify({ init_data: initData, probe }) },
-      { auth: false },
+      { auth: false, api: "telegram" },
     ),
   );
 }
@@ -298,7 +310,7 @@ export async function authTelegramWidget(widget: TelegramWidgetPayload) {
     await api<AuthResponse>(
       "/api/auth/telegram",
       { method: "POST", body: JSON.stringify({ widget }) },
-      { auth: false },
+      { auth: false, api: "telegram" },
     ),
   );
 }
@@ -321,7 +333,19 @@ export async function authDev() {
 
 export async function authLogout() {
   try {
-    await api("/api/auth/logout", { method: "POST" }, { auth: false });
+    const calls = [
+      api("/api/auth/logout", { method: "POST" }, { auth: false }),
+    ];
+    if (TELEGRAM_API_URL !== APP_API_URL) {
+      calls.push(
+        api(
+          "/api/auth/logout",
+          { method: "POST" },
+          { auth: false, api: "telegram" },
+        ),
+      );
+    }
+    await Promise.all(calls);
   } finally {
     clearSessionToken();
   }

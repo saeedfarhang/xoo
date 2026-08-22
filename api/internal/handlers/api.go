@@ -48,6 +48,7 @@ func (a *API) Router() http.Handler {
 	mux.HandleFunc("DELETE /api/checklists/{id}", a.withAuth(a.handleDeleteChecklist))
 	mux.HandleFunc("POST /api/checklists/{id}/restore-day", a.withAuth(a.handleRestoreSeriesDay))
 	mux.HandleFunc("POST /api/checklists/{id}/items", a.withAuth(a.handleAddItem))
+	mux.HandleFunc("POST /api/checklists/{id}/items/reorder", a.withAuth(a.handleReorderItems))
 	mux.HandleFunc("PATCH /api/checklists/{id}/items/{itemId}", a.withAuth(a.handleUpdateItem))
 	mux.HandleFunc("DELETE /api/checklists/{id}/items/{itemId}", a.withAuth(a.handleDeleteItem))
 	return a.cors(mux)
@@ -90,6 +91,10 @@ func (a *API) withAuth(next http.HandlerFunc) http.HandlerFunc {
 			}
 			user = auth.UserFromClaims(claims)
 		} else if initData := auth.ExtractInitData(r.Header.Get("Authorization"), r.Header.Get("X-Telegram-Init-Data")); initData != "" {
+			if !a.telegramAuthReady() {
+				writeError(w, http.StatusUnauthorized, "telegram auth unavailable")
+				return
+			}
 			u, err := auth.ValidateInitData(initData, a.BotToken, auth.AuthMaxAge())
 			if err != nil {
 				log.Printf("auth tma-header FAIL path=%s %s err=%v bot=%s",
@@ -368,6 +373,33 @@ func (a *API) handleAddItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, item)
+}
+
+func (a *API) handleReorderItems(w http.ResponseWriter, r *http.Request) {
+	var body models.ReorderItemsInput
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if len(body.ItemIDs) == 0 {
+		writeError(w, http.StatusBadRequest, "item_ids required")
+		return
+	}
+	items, err := a.Store.ReorderItems(currentUser(r).ID, r.PathValue("id"), body.ItemIDs, body.ApplyScope)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "checklist not found")
+			return
+		}
+		if strings.Contains(err.Error(), "item_ids") || strings.Contains(err.Error(), "unknown item") ||
+			strings.Contains(err.Error(), "duplicate item") {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to reorder items")
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
 }
 
 func (a *API) handleUpdateItem(w http.ResponseWriter, r *http.Request) {

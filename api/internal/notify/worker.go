@@ -3,6 +3,7 @@ package notify
 import (
 	"fmt"
 	"log"
+	"strconv"
 	"strings"
 	"time"
 
@@ -181,30 +182,44 @@ func buildMessage(listTitle, itemText, offsetKey string, dueAt time.Time) string
 
 func humanOffset(key string) string {
 	switch key {
-	case models.Notify15m:
-		return "15 minutes"
 	case models.Notify1h:
 		return "1 hour"
 	case models.Notify1d:
 		return "1 day"
-	default:
-		return key
 	}
+	if n, ok := parseMinuteOffset(key); ok {
+		if n == 1 {
+			return "1 minute"
+		}
+		return fmt.Sprintf("%d minutes", n)
+	}
+	return key
 }
 
 func offsetDuration(key string) (time.Duration, bool) {
 	switch key {
 	case models.NotifyAtDue:
 		return 0, true
-	case models.Notify15m:
-		return 15 * time.Minute, true
 	case models.Notify1h:
 		return time.Hour, true
 	case models.Notify1d:
 		return 24 * time.Hour, true
-	default:
+	}
+	if n, ok := parseMinuteOffset(key); ok {
+		return time.Duration(n) * time.Minute, true
+	}
+	return 0, false
+}
+
+func parseMinuteOffset(key string) (int, bool) {
+	if !strings.HasSuffix(key, "m") {
 		return 0, false
 	}
+	n, err := strconv.Atoi(strings.TrimSuffix(key, "m"))
+	if err != nil || n <= 0 || n > 24*60 {
+		return 0, false
+	}
+	return n, true
 }
 
 func dueInstant(date string, timeStr *string, loc *time.Location) (time.Time, bool) {

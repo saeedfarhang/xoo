@@ -56,6 +56,40 @@ npm run dev
 
 Set `DEV_MODE=true` for the API and `NEXT_PUBLIC_DEV_MODE=true` for the web app. The web app calls `POST /api/auth/dev` and gets a JWT for user `1`.
 
+### Two API hosts (blackout-tolerant)
+
+The same Go binary can run twice against **one Postgres** and the **same `AUTH_SECRET`**:
+
+| Instance | Network | Env | Serves |
+|----------|---------|-----|--------|
+| **App API** | Restricted (no Telegram, next to the frontend) | `ENABLE_BOT=false` (`BOT_TOKEN` optional) | Notes, checklists, username/password login, JWT sessions |
+| **Telegram API** | Can reach `api.telegram.org` | `ENABLE_BOT=true`, `BOT_TOKEN`, `WEBAPP_URL` | Bot polling, reminder DMs, `POST /api/auth/telegram` |
+
+The web app uses two baked-in URLs:
+
+- `NEXT_PUBLIC_API_URL` — app traffic (login/password, notes, checklists)
+- `NEXT_PUBLIC_TELEGRAM_API_URL` — Mini App / widget / `tg_auth` link sign-in (falls back to `NEXT_PUBLIC_API_URL` if unset)
+
+Telegram sign-in returns a JWT stored in the browser. After that, the restricted API only needs `AUTH_SECRET` to accept the session — so the app keeps working if Telegram (or the telegram API host) is unreachable. Username/password login never talks to the telegram instance.
+
+Run only **one** telegram instance: Telegram allows a single `getUpdates` consumer, and both processes would otherwise compete for the bot.
+
+Restricted host:
+
+```bash
+# .env: ENABLE_BOT=false, DATABASE_URL, AUTH_SECRET, CORS_ORIGIN
+docker compose -f docker-compose.apps.yml up -d
+```
+
+Telegram host:
+
+```bash
+# .env: ENABLE_BOT=true, BOT_TOKEN, WEBAPP_URL, same DATABASE_URL + AUTH_SECRET + CORS_ORIGIN
+docker compose -f docker-compose.telegram.yml up -d
+```
+
+Set GitHub Actions variable `NEXT_PUBLIC_TELEGRAM_API_URL` (web image bake) and optional secret `XOO_TELEGRAM_API_DEPLOY_ID` (second API deploy). Both API processes need `CORS_ORIGIN` equal to the web origin.
+
 ### Auth
 
 1. **First login** must use Telegram (Mini App `initData` or Login Widget on the web URL).
@@ -64,7 +98,7 @@ Set `DEV_MODE=true` for the API and `NEXT_PUBLIC_DEV_MODE=true` for the web app.
 
 Set `AUTH_SECRET` (API) and, for the Login Widget, `NEXT_PUBLIC_BOT_USERNAME` (bot name without `@`). In BotFather, allow your web domain for Login Widget.
 
-Sessions are JWTs (`Authorization: Bearer …` and/or `xoo_token` cookie). `Authorization: tma <initData>` still works as a compatibility path.
+Sessions are JWTs (`Authorization: Bearer …`). The session cookie is host-specific, so with two API hosts the browser relies on the stored Bearer token. `Authorization: tma <initData>` still works on the telegram instance as a compatibility path.
 
 ### Bot
 
@@ -96,7 +130,7 @@ Compose starts Postgres, the API, the web app, and **nginx** as the public ingre
 
 Point those DNS names at the machine running Compose. Nginx listens on **80** (and **443** when you mount certs). API and web are not published on the host; only nginx and Postgres (`5433`) are.
 
-Set in `.env` (see `.env.example`): `BOT_TOKEN`, `AUTH_SECRET`, `WEBAPP_URL=https://biblique.xooshe.app`, `CORS_ORIGIN=https://biblique.xooshe.app`, `NEXT_PUBLIC_API_URL=https://biblique-api.xooshe.app`. Rebuild `web` after changing `NEXT_PUBLIC_*` (they are compile-time).
+Set in `.env` (see `.env.example`): `BOT_TOKEN`, `AUTH_SECRET`, `WEBAPP_URL=https://biblique.xooshe.app`, `CORS_ORIGIN=https://biblique.xooshe.app`, `NEXT_PUBLIC_API_URL=https://biblique-api.xooshe.app`, and optionally `NEXT_PUBLIC_TELEGRAM_API_URL` when the bot runs on a separate host. Rebuild `web` after changing `NEXT_PUBLIC_*` (they are compile-time).
 
 TLS: put `nginx/certs/fullchain.pem` and `nginx/certs/privkey.pem` (SAN or wildcard covering both hosts). Without certs, nginx stays HTTP — put Cloudflare or another TLS terminator in front if Telegram needs HTTPS.
 
@@ -108,7 +142,15 @@ To run only the apps from the registry (no build, no Postgres, no nginx):
 docker compose -f docker-compose.apps.yml up -d
 ```
 
-Images default to `hub.xdocker.ir/xooshe/biblique-api:latest` and `hub.xdocker.ir/xooshe/biblique-web:latest` (override with `API_IMAGE` / `WEB_IMAGE`). Pass runtime config in `.env`: `DATABASE_URL` (Postgres reachable from the containers, not `localhost`), `AUTH_SECRET`, `BOT_TOKEN`, `WEBAPP_URL`, `CORS_ORIGIN`, `COOKIE_SECURE`, plus optional `DEV_MODE`, `WEBHOOK_URL`, `WEBHOOK_PATH`. Web also receives `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_DEV_MODE`, `NEXT_PUBLIC_BOT_USERNAME`, and `API_PROXY_TARGET` (the `NEXT_PUBLIC_*` values are only used if the image reads them at start; they are normally baked at image build). API is published on **8080**, web on **3000** (`API_PORT` / `WEB_PORT` to change the host ports).
+Images default to `hub.xdocker.ir/xooshe/biblique-api:latest` and `hub.xdocker.ir/xooshe/biblique-web:latest` (override with `API_IMAGE` / `WEB_IMAGE`). Pass runtime config in `.env`: `DATABASE_URL` (Postgres reachable from the containers, not `localhost`), `AUTH_SECRET`, `CORS_ORIGIN`, `COOKIE_SECURE`, plus `ENABLE_BOT=false` on the restricted host (omit `BOT_TOKEN` there). Web also receives `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_TELEGRAM_API_URL`, `NEXT_PUBLIC_DEV_MODE`, `NEXT_PUBLIC_BOT_USERNAME`, and `API_PROXY_TARGET` (the `NEXT_PUBLIC_*` values are only used if the image reads them at start; they are normally baked at image build). API is published on **8080**, web on **3000** (`API_PORT` / `WEB_PORT` to change the host ports).
+
+On the Telegram-facing host (same image, no web):
+
+```bash
+docker compose -f docker-compose.telegram.yml up -d
+```
+
+That instance needs `BOT_TOKEN`, `WEBAPP_URL`, `ENABLE_BOT=true`, and the **same** `DATABASE_URL` + `AUTH_SECRET` as the app API. It publishes on **8080** (`TELEGRAM_API_PORT` to change).
 
 Local UI without Compose ingress still uses `npm run dev` and `go run` as above.
 

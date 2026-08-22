@@ -24,8 +24,9 @@ func main() {
 	botToken := strings.TrimSpace(strings.TrimPrefix(os.Getenv("BOT_TOKEN"), "bot "))
 	webAppURL := os.Getenv("WEBAPP_URL")
 	cors := getenv("CORS_ORIGIN", "http://localhost:3000")
-	devMode := strings.EqualFold(os.Getenv("DEV_MODE"), "true") || strings.EqualFold(os.Getenv("DEV_MODE"), "1")
+	devMode := envTruthy("DEV_MODE")
 	authSecret := os.Getenv("AUTH_SECRET")
+	wantBot, botFlagSet := envFlag("ENABLE_BOT")
 
 	if dbURL == "" {
 		log.Fatal("DATABASE_URL is required (e.g. postgres://xoo:xoo@localhost:5432/xoo?sslmode=disable)")
@@ -38,10 +39,14 @@ func main() {
 			log.Fatal("AUTH_SECRET is required")
 		}
 	}
-	if botToken == "" && !devMode {
-		log.Fatal("BOT_TOKEN is required (or set DEV_MODE=true for local UI testing)")
+
+	// Restricted (app-only) instances set ENABLE_BOT=false and may omit BOT_TOKEN.
+	// Telegram instances share the same DB + AUTH_SECRET and run the bot/notify worker.
+	appOnly := botFlagSet && !wantBot
+	if botToken == "" && !devMode && !appOnly {
+		log.Fatal("BOT_TOKEN is required (set ENABLE_BOT=false on the restricted app API, or DEV_MODE=true for local UI testing)")
 	}
-	if botToken == "" {
+	if botToken == "" && devMode {
 		botToken = "dev-token"
 	}
 
@@ -58,8 +63,13 @@ func main() {
 		DevMode:  devMode,
 	}
 
-	botEnabled := webAppURL != "" && botToken != "dev-token"
+	botEnabled := !appOnly && webAppURL != "" && botToken != "" && botToken != "dev-token"
+	if botFlagSet && wantBot && !botEnabled {
+		log.Fatal("ENABLE_BOT=true requires BOT_TOKEN and WEBAPP_URL")
+	}
+	role := "app"
 	if botEnabled {
+		role = "telegram"
 		client, err := bot.NewClient(botToken, webAppURL, store)
 		if err != nil {
 			log.Printf("bot client: %v (chat UX + reminders disabled)", err)
@@ -73,11 +83,11 @@ func main() {
 			}()
 		}
 	} else {
-		log.Printf("bot disabled (set BOT_TOKEN + WEBAPP_URL for chat UX + reminders)")
+		log.Printf("bot disabled (ENABLE_BOT=false or missing BOT_TOKEN/WEBAPP_URL; run a telegram instance for chat UX + reminders)")
 	}
 
-	log.Printf("api listening on %s (dev_mode=%v cors=%q webapp=%q bot=%s cookie_secure=%q)",
-		addr, devMode, cors, webAppURL, auth.TokenFingerprint(botToken), os.Getenv("COOKIE_SECURE"))
+	log.Printf("api listening on %s (role=%s dev_mode=%v cors=%q webapp=%q bot=%s cookie_secure=%q)",
+		addr, role, devMode, cors, webAppURL, auth.TokenFingerprint(botToken), os.Getenv("COOKIE_SECURE"))
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           api.Router(),
@@ -96,4 +106,25 @@ func getenv(k, def string) string {
 		return v
 	}
 	return def
+}
+
+func envTruthy(k string) bool {
+	v, set := envFlag(k)
+	return set && v
+}
+
+// envFlag parses 1/true/yes/on vs 0/false/no/off. Unset or empty → (false, false).
+func envFlag(k string) (value, set bool) {
+	v := strings.TrimSpace(os.Getenv(k))
+	if v == "" {
+		return false, false
+	}
+	switch strings.ToLower(v) {
+	case "1", "true", "yes", "on":
+		return true, true
+	case "0", "false", "no", "off":
+		return false, true
+	default:
+		return false, true
+	}
 }

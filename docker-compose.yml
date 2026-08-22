@@ -29,6 +29,7 @@ services:
       TELEGRAM_AUTH_MAX_AGE: ${TELEGRAM_AUTH_MAX_AGE:-24h}
       TELEGRAM_LINK_TTL: ${TELEGRAM_LINK_TTL:-168h}
       DEV_MODE: ${DEV_MODE:-false}
+      ENABLE_BOT: ${ENABLE_BOT:-}
     expose:
       - "8080"
     depends_on:
@@ -40,6 +41,7 @@ services:
       context: ./web
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://biblique-api.xooshe.app}
+        NEXT_PUBLIC_TELEGRAM_API_URL: ${NEXT_PUBLIC_TELEGRAM_API_URL:-}
         NEXT_PUBLIC_DEV_MODE: ${NEXT_PUBLIC_DEV_MODE:-false}
         NEXT_PUBLIC_BOT_USERNAME: ${NEXT_PUBLIC_BOT_USERNAME:-}
     expose:

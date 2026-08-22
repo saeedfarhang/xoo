@@ -115,6 +115,7 @@ function collectAuthProbe(): Record<string, unknown> {
     unsafe_auth_date: unsafe?.auth_date || 0,
     unsafe_user_id: unsafe?.user?.id || 0,
     api_url: process.env.NEXT_PUBLIC_API_URL || "",
+    telegram_api_url: process.env.NEXT_PUBLIC_TELEGRAM_API_URL || "",
   };
 }
 

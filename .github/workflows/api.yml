@@ -68,3 +68,26 @@ jobs:
             --data-urlencode "deploy_id=${DEPLOY_ID}"
           echo
           echo "Deploy triggered for ${DEPLOY_ID}"
+
+      - name: Trigger Telegram API deploy
+        env:
+          DEPLOY_URL: ${{ secrets.DEPLOY_URL }}
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+          DEPLOY_ID: ${{ secrets.XOO_TELEGRAM_API_DEPLOY_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DEPLOY_ID}" ]; then
+            echo "XOO_TELEGRAM_API_DEPLOY_ID unset; skipping telegram API deploy"
+            exit 0
+          fi
+          if [ -z "${DEPLOY_URL}" ] || [ -z "${DEPLOY_TOKEN}" ]; then
+            echo "Missing DEPLOY_URL or DEPLOY_TOKEN secret" >&2
+            exit 1
+          fi
+          curl -fsS -X POST "${DEPLOY_URL}" \
+            -H "Authorization: Bearer ${DEPLOY_TOKEN}" \
+            -H "Content-Type: application/x-www-form-urlencoded" \
+            --data-urlencode "token=${DEPLOY_TOKEN}" \
+            --data-urlencode "deploy_id=${DEPLOY_ID}"
+          echo
+          echo "Deploy triggered for ${DEPLOY_ID}"
