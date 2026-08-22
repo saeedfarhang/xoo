@@ -160,7 +160,10 @@ func (s *Store) migrate() error {
 	if err := s.migrateChecklistSeries(); err != nil {
 		return err
 	}
-	return s.migrateUsersAuth()
+	if err := s.migrateUsersAuth(); err != nil {
+		return err
+	}
+	return s.migrateWorkspaces()
 }
 
 func (s *Store) migrateChecklistSeries() error {
@@ -192,6 +195,30 @@ BEGIN
     UPDATE users SET tg_username = username WHERE (tg_username IS NULL OR tg_username = '') AND username IS NOT NULL;
   END IF;
 END $$`)
+	return nil
+}
+
+func (s *Store) migrateWorkspaces() error {
+	stmts := []string{
+		`CREATE TABLE IF NOT EXISTS workspaces (
+  id TEXT PRIMARY KEY,
+  user_id BIGINT NOT NULL REFERENCES users(telegram_id),
+  parent_id TEXT REFERENCES workspaces(id),
+  title TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+)`,
+		`CREATE INDEX IF NOT EXISTS idx_workspaces_user_parent ON workspaces(user_id, parent_id)`,
+		`ALTER TABLE notes ADD COLUMN IF NOT EXISTS workspace_id TEXT REFERENCES workspaces(id)`,
+		`ALTER TABLE checklists ADD COLUMN IF NOT EXISTS workspace_id TEXT REFERENCES workspaces(id)`,
+		`CREATE INDEX IF NOT EXISTS idx_notes_workspace ON notes(user_id, workspace_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_checklists_workspace ON checklists(user_id, workspace_id)`,
+	}
+	for _, stmt := range stmts {
+		if _, err := s.exec(stmt); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -514,7 +541,7 @@ SELECT telegram_id FROM users WHERE login_username=? AND telegram_id <> ?`,
 
 func (s *Store) ListNotes(userID int64) ([]models.Note, error) {
 	rows, err := s.query(`
-SELECT id, user_id, title, body, created_at, updated_at
+SELECT id, user_id, workspace_id, title, body, created_at, updated_at
 FROM notes WHERE user_id=? ORDER BY updated_at DESC`, userID)
 	if err != nil {
 		return nil, err
@@ -522,14 +549,11 @@ FROM notes WHERE user_id=? ORDER BY updated_at DESC`, userID)
 	defer rows.Close()
 	var out []models.Note
 	for rows.Next() {
-		var n models.Note
-		var cAt, uAt string
-		if err := rows.Scan(&n.ID, &n.UserID, &n.Title, &n.Body, &cAt, &uAt); err != nil {
+		n, err := scanNote(rows)
+		if err != nil {
 			return nil, err
 		}
-		n.CreatedAt = parseTime(cAt)
-		n.UpdatedAt = parseTime(uAt)
-		out = append(out, n)
+		out = append(out, *n)
 	}
 	if out == nil {
 		out = []models.Note{}
@@ -539,31 +563,44 @@ FROM notes WHERE user_id=? ORDER BY updated_at DESC`, userID)
 
 func (s *Store) GetNote(userID int64, id string) (*models.Note, error) {
 	row := s.queryRow(`
-SELECT id, user_id, title, body, created_at, updated_at
+SELECT id, user_id, workspace_id, title, body, created_at, updated_at
 FROM notes WHERE id=? AND user_id=?`, id, userID)
+	return scanNote(row)
+}
+
+func scanNote(row interface {
+	Scan(dest ...any) error
+}) (*models.Note, error) {
 	var n models.Note
+	var ws sql.NullString
 	var cAt, uAt string
-	if err := row.Scan(&n.ID, &n.UserID, &n.Title, &n.Body, &cAt, &uAt); err != nil {
+	if err := row.Scan(&n.ID, &n.UserID, &ws, &n.Title, &n.Body, &cAt, &uAt); err != nil {
 		return nil, err
 	}
+	n.WorkspaceID = scanNullStr(ws)
 	n.CreatedAt = parseTime(cAt)
 	n.UpdatedAt = parseTime(uAt)
 	return &n, nil
 }
 
-func (s *Store) CreateNote(userID int64, title, body string) (*models.Note, error) {
+func (s *Store) CreateNote(userID int64, title, body string, workspaceID *string) (*models.Note, error) {
+	workspaceID = emptyToNil(workspaceID)
+	if err := s.assertWorkspaceParent(userID, workspaceID); err != nil {
+		return nil, err
+	}
 	t := now()
 	n := &models.Note{
-		ID:        uuid.NewString(),
-		UserID:    userID,
-		Title:     title,
-		Body:      body,
-		CreatedAt: t,
-		UpdatedAt: t,
+		ID:          uuid.NewString(),
+		UserID:      userID,
+		WorkspaceID: workspaceID,
+		Title:       title,
+		Body:        body,
+		CreatedAt:   t,
+		UpdatedAt:   t,
 	}
 	_, err := s.exec(`
-INSERT INTO notes (id, user_id, title, body, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?)`, n.ID, n.UserID, n.Title, n.Body, fmtTime(n.CreatedAt), fmtTime(n.UpdatedAt))
+INSERT INTO notes (id, user_id, workspace_id, title, body, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)`, n.ID, n.UserID, nullStr(n.WorkspaceID), n.Title, n.Body, fmtTime(n.CreatedAt), fmtTime(n.UpdatedAt))
 	if err != nil {
 		return nil, err
 	}
@@ -602,14 +639,14 @@ const checklistSelect = `
 SELECT id, user_id, title, due_date, due_time, series_id, template_id, occurrence_date,
        repeat_rule, repeat_weekdays, repeat_horizon, repeat_until,
        notify_enabled, notify_offsets, notify_tz,
-       created_at, updated_at
+       created_at, updated_at, workspace_id
 FROM checklists`
 
 func (s *Store) scanChecklist(row interface {
 	Scan(dest ...any) error
 }) (*models.Checklist, error) {
 	var c models.Checklist
-	var dueDate, dueTime, seriesID, templateID, occDate, weekdays, offsets, tz, until sql.NullString
+	var dueDate, dueTime, seriesID, templateID, occDate, weekdays, offsets, tz, until, workspaceID sql.NullString
 	var cAt, uAt string
 	var horizon sql.NullInt64
 	var notifyEnabled bool
@@ -619,10 +656,11 @@ func (s *Store) scanChecklist(row interface {
 		&dueDate, &dueTime, &seriesID, &templateID, &occDate,
 		&rule, &weekdays, &horizon, &until,
 		&notifyEnabled, &offsets, &tz,
-		&cAt, &uAt,
+		&cAt, &uAt, &workspaceID,
 	); err != nil {
 		return nil, err
 	}
+	c.WorkspaceID = scanNullStr(workspaceID)
 	c.DueDate = scanNullStr(dueDate)
 	c.DueTime = scanNullStr(dueTime)
 	c.SeriesID = scanNullStr(seriesID)
@@ -732,6 +770,13 @@ func (s *Store) CreateChecklist(userID int64, in models.ChecklistInput) (*models
 	}
 
 	id := uuid.NewString()
+	workspaceID := emptyToNil(in.WorkspaceID)
+	if in.ClearWorkspace {
+		workspaceID = nil
+	}
+	if err := s.assertWorkspaceParent(userID, workspaceID); err != nil {
+		return nil, err
+	}
 	occ := dueDate
 	if rule != models.RepeatNone {
 		if dueDate == nil {
@@ -788,6 +833,7 @@ func (s *Store) CreateChecklist(userID int64, in models.ChecklistInput) (*models
 	c := &models.Checklist{
 		ID:             id,
 		UserID:         userID,
+		WorkspaceID:    workspaceID,
 		Title:          title,
 		DueDate:        dueDate,
 		DueTime:        dueTime,
@@ -813,13 +859,13 @@ INSERT INTO checklists (
   id, user_id, title, due_date, due_time, series_id, template_id, occurrence_date,
   repeat_rule, repeat_weekdays, repeat_horizon, repeat_until,
   notify_enabled, notify_offsets, notify_tz,
-  created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  created_at, updated_at, workspace_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.ID, c.UserID, c.Title, nullStr(c.DueDate), nullStr(c.DueTime),
 		nullStr(c.SeriesID), nullStr(c.TemplateID), nullStr(c.OccurrenceDate),
 		c.RepeatRule, encodeWeekdays(c.RepeatWeekdays), c.RepeatHorizon, nullStr(c.RepeatUntil),
 		c.NotifyEnabled, encodeOffsets(c.NotifyOffsets), c.NotifyTZ,
-		fmtTime(c.CreatedAt), fmtTime(c.UpdatedAt),
+		fmtTime(c.CreatedAt), fmtTime(c.UpdatedAt), nullStr(c.WorkspaceID),
 	)
 	if err != nil {
 		return nil, err
@@ -1788,13 +1834,13 @@ INSERT INTO checklists (
   id, user_id, title, due_date, due_time, series_id, template_id, occurrence_date,
   repeat_rule, repeat_weekdays, repeat_horizon, repeat_until,
   notify_enabled, notify_offsets, notify_tz,
-  created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  created_at, updated_at, workspace_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, userID, template.Title, nullStr(template.DueDate), nil,
 		nullStr(seriesID), nullStr(templateID), occDate,
 		template.RepeatRule, encodeWeekdays(template.RepeatWeekdays), template.RepeatHorizon, nullStr(template.RepeatUntil),
 		template.NotifyEnabled, encodeOffsets(template.NotifyOffsets), template.NotifyTZ,
-		fmtTime(t), fmtTime(t),
+		fmtTime(t), fmtTime(t), nullStr(template.WorkspaceID),
 	)
 	if err != nil {
 		return err

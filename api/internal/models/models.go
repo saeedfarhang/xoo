@@ -32,12 +32,13 @@ type User struct {
 }
 
 type Note struct {
-	ID        string    `json:"id"`
-	UserID    int64     `json:"user_id"`
-	Title     string    `json:"title"`
-	Body      string    `json:"body"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID          string    `json:"id"`
+	UserID      int64     `json:"user_id"`
+	WorkspaceID *string   `json:"workspace_id,omitempty"`
+	Title       string    `json:"title"`
+	Body        string    `json:"body"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // Repeat rules: none | daily | weekly | monthly | weekdays (custom month days)
@@ -67,6 +68,7 @@ const (
 type Checklist struct {
 	ID             string          `json:"id"`
 	UserID         int64           `json:"user_id"`
+	WorkspaceID    *string         `json:"workspace_id,omitempty"`
 	Title          string          `json:"title"`
 	DueDate        *string         `json:"due_date,omitempty"`
 	DueTime        *string         `json:"due_time,omitempty"`
@@ -109,6 +111,8 @@ type ChecklistItem struct {
 // ChecklistInput is used for create/update of checklist metadata.
 type ChecklistInput struct {
 	Title          string    `json:"title"`
+	WorkspaceID    *string   `json:"workspace_id"`
+	ClearWorkspace bool      `json:"clear_workspace"`
 	DueDate        *string   `json:"due_date"`
 	DueTime        *string   `json:"due_time"`
 	RepeatRule     *string   `json:"repeat_rule"`
@@ -142,4 +146,41 @@ type ReorderItemsInput struct {
 // NotifyCandidate is a checklist with items loaded for the reminder worker.
 type NotifyCandidate struct {
 	Checklist Checklist
+}
+
+type Workspace struct {
+	ID        string    `json:"id"`
+	UserID    int64     `json:"user_id"`
+	ParentID  *string   `json:"parent_id,omitempty"`
+	Title     string    `json:"title"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type GraphWorkspace struct {
+	ID                  string    `json:"id"`
+	Title               string    `json:"title"`
+	ParentID            *string   `json:"parent_id,omitempty"`
+	ChildWorkspaceCount int       `json:"child_workspace_count"`
+	NoteCount           int       `json:"note_count"`
+	ChecklistCount      int       `json:"checklist_count"`
+	UpdatedAt           time.Time `json:"updated_at"`
+}
+
+type GraphItem struct {
+	ID             string    `json:"id"`
+	Title          string    `json:"title"`
+	UpdatedAt      time.Time `json:"updated_at"`
+	SeriesID       *string   `json:"series_id,omitempty"`
+	TemplateID     *string   `json:"template_id,omitempty"`
+	OccurrenceDate *string   `json:"occurrence_date,omitempty"`
+	DueDate        *string   `json:"due_date,omitempty"`
+}
+
+type GraphPayload struct {
+	Current    *Workspace       `json:"current"`
+	Parent     *Workspace       `json:"parent"`
+	Workspaces []GraphWorkspace `json:"workspaces"`
+	Notes      []GraphItem      `json:"notes"`
+	Checklists []GraphItem      `json:"checklists"`
 }

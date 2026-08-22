@@ -13,10 +13,7 @@ func openTestStore(t *testing.T) *Store {
 	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
-		dsn = os.Getenv("DATABASE_URL")
-	}
-	if dsn == "" {
-		t.Skip("set TEST_DATABASE_URL or DATABASE_URL to run Postgres store tests")
+		t.Skip("set TEST_DATABASE_URL to run Postgres store tests")
 	}
 	s, err := Open(dsn)
 	if err != nil {
@@ -34,6 +31,7 @@ func truncateAll(t *testing.T, s *Store) {
 		"checklist_items",
 		"checklists",
 		"notes",
+		"workspaces",
 		"users",
 	} {
 		if _, err := s.exec(fmt.Sprintf("TRUNCATE TABLE %s CASCADE", table)); err != nil {

@@ -35,16 +35,26 @@ func (a *API) Router() http.Handler {
 	mux.HandleFunc("POST /api/auth/logout", a.handleAuthLogout)
 	mux.HandleFunc("GET /api/me", a.withAuth(a.handleMe))
 	mux.HandleFunc("PUT /api/me/credentials", a.withAuth(a.handleSetCredentials))
+	mux.HandleFunc("GET /api/graph", a.withAuth(a.handleGraph))
+	mux.HandleFunc("GET /api/workspaces", a.withAuth(a.handleListWorkspaces))
+	mux.HandleFunc("POST /api/workspaces", a.withAuth(a.handleCreateWorkspace))
+	mux.HandleFunc("GET /api/workspaces/{id}", a.withAuth(a.handleGetWorkspace))
+	mux.HandleFunc("PATCH /api/workspaces/{id}", a.withAuth(a.handleUpdateWorkspace))
+	mux.HandleFunc("DELETE /api/workspaces/{id}", a.withAuth(a.handleDeleteWorkspace))
+	mux.HandleFunc("GET /api/workspaces/{id}/export", a.withAuth(a.handleExportWorkspace))
 	mux.HandleFunc("GET /api/notes", a.withAuth(a.handleListNotes))
 	mux.HandleFunc("POST /api/notes", a.withAuth(a.handleCreateNote))
+	mux.HandleFunc("GET /api/notes/{id}/export", a.withAuth(a.handleExportNote))
 	mux.HandleFunc("GET /api/notes/{id}", a.withAuth(a.handleGetNote))
 	mux.HandleFunc("PATCH /api/notes/{id}", a.withAuth(a.handleUpdateNote))
+	mux.HandleFunc("PATCH /api/notes/{id}/workspace", a.withAuth(a.handleMoveNote))
 	mux.HandleFunc("DELETE /api/notes/{id}", a.withAuth(a.handleDeleteNote))
 	mux.HandleFunc("GET /api/checklists", a.withAuth(a.handleListChecklists))
 	mux.HandleFunc("POST /api/checklists", a.withAuth(a.handleCreateChecklist))
 	mux.HandleFunc("POST /api/checklists/bulk-delete", a.withAuth(a.handleBulkDeleteChecklists))
 	mux.HandleFunc("GET /api/checklists/{id}", a.withAuth(a.handleGetChecklist))
 	mux.HandleFunc("PATCH /api/checklists/{id}", a.withAuth(a.handleUpdateChecklist))
+	mux.HandleFunc("PATCH /api/checklists/{id}/workspace", a.withAuth(a.handleMoveChecklist))
 	mux.HandleFunc("DELETE /api/checklists/{id}", a.withAuth(a.handleDeleteChecklist))
 	mux.HandleFunc("POST /api/checklists/{id}/restore-day", a.withAuth(a.handleRestoreSeriesDay))
 	mux.HandleFunc("POST /api/checklists/{id}/items", a.withAuth(a.handleAddItem))
@@ -70,6 +80,7 @@ func (a *API) cors(next http.Handler) http.Handler {
 		}
 		w.Header().Set("Access-Control-Allow-Headers", allowHeaders)
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Expose-Headers", "Content-Disposition")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -90,6 +101,11 @@ func (a *API) withAuth(next http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 			user = auth.UserFromClaims(claims)
+			_ = a.Store.UpsertUser(models.User{
+				TelegramID: user.ID,
+				Username:   user.Username,
+				FirstName:  user.FirstName,
+			})
 		} else if initData := auth.ExtractInitData(r.Header.Get("Authorization"), r.Header.Get("X-Telegram-Init-Data")); initData != "" {
 			if !a.telegramAuthReady() {
 				writeError(w, http.StatusUnauthorized, "telegram auth unavailable")
@@ -165,8 +181,9 @@ func (a *API) handleListNotes(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) handleCreateNote(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Title string `json:"title"`
-		Body  string `json:"body"`
+		Title       string  `json:"title"`
+		Body        string  `json:"body"`
+		WorkspaceID *string `json:"workspace_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -175,8 +192,11 @@ func (a *API) handleCreateNote(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(body.Title) == "" {
 		body.Title = "Untitled"
 	}
-	note, err := a.Store.CreateNote(currentUser(r).ID, body.Title, body.Body)
+	note, err := a.Store.CreateNote(currentUser(r).ID, body.Title, body.Body, body.WorkspaceID)
 	if err != nil {
+		if writeWorkspaceErr(w, err) {
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to create note")
 		return
 	}
@@ -249,6 +269,9 @@ func (a *API) handleCreateChecklist(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := a.Store.CreateChecklist(currentUser(r).ID, body)
 	if err != nil {
+		if writeWorkspaceErr(w, err) {
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to create checklist")
 		return
 	}
