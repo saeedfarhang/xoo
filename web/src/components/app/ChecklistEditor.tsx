@@ -39,12 +39,14 @@ import styles from "../AppShell.module.css";
 
 export function ChecklistEditor({
   id,
+  workspaceId,
   onBack,
   onCancel,
   onOpen,
   registerBack,
 }: {
   id: string | "new";
+  workspaceId?: string | null;
   onBack: () => Promise<void>;
   onCancel: () => void;
   onOpen: (id: string) => void;
@@ -120,6 +122,7 @@ export function ChecklistEditor({
         : notifyOffsets;
     return {
       title: title.trim() || "Checklist",
+      workspace_id: workspaceId || undefined,
       due_date: dueDate || undefined,
       clear_due_date: !dueDate,
       clear_due_time: true,
@@ -146,6 +149,7 @@ export function ChecklistEditor({
     notifyEnabled,
     notifyOffsets,
     applyScope,
+    workspaceId,
   ]);
 
   const ensureList = useCallback(async (): Promise<Checklist> => {

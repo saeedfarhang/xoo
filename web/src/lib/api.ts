@@ -1,6 +1,10 @@
+import { filenameFromDisposition } from "./exportName";
+import { saveFile } from "./saveFile";
+
 export type Note = {
   id: string;
   user_id: number;
+  workspace_id?: string | null;
   title: string;
   body: string;
   created_at: string;
@@ -68,6 +72,7 @@ export function withLeadMinutes(
 export type Checklist = {
   id: string;
   user_id: number;
+  workspace_id?: string | null;
   title: string;
   due_date?: string | null;
   due_time?: string | null;
@@ -90,6 +95,7 @@ export type Checklist = {
 
 export type ChecklistInput = {
   title?: string;
+  workspace_id?: string | null;
   due_date?: string | null;
   due_time?: string | null;
   clear_due_date?: boolean;
@@ -111,6 +117,43 @@ export type ItemInput = {
   clear_due_date?: boolean;
   clear_due_time?: boolean;
   apply_scope?: ApplyScope;
+};
+
+export type Workspace = {
+  id: string;
+  user_id: number;
+  parent_id?: string | null;
+  title: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type GraphWorkspace = {
+  id: string;
+  title: string;
+  parent_id?: string | null;
+  child_workspace_count: number;
+  note_count: number;
+  checklist_count: number;
+  updated_at: string;
+};
+
+export type GraphItem = {
+  id: string;
+  title: string;
+  updated_at: string;
+  series_id?: string | null;
+  template_id?: string | null;
+  occurrence_date?: string | null;
+  due_date?: string | null;
+};
+
+export type GraphPayload = {
+  current: Workspace | null;
+  parent: Workspace | null;
+  workspaces: GraphWorkspace[];
+  notes: GraphItem[];
+  checklists: GraphItem[];
 };
 
 export type Me = {
@@ -207,6 +250,21 @@ async function parseBody(res: Response): Promise<unknown> {
   }
 }
 
+function authHeaders(headers: Headers, needAuth: boolean) {
+  if (!needAuth) return;
+  const token = getSessionToken();
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`);
+    return;
+  }
+  const initData = getInitData();
+  if (initData) {
+    headers.set("Authorization", `tma ${initData}`);
+  } else if (DEV_MODE) {
+    headers.set("X-Dev-User-Id", "1");
+  }
+}
+
 async function api<T>(
   path: string,
   options: RequestInit = {},
@@ -215,21 +273,7 @@ async function api<T>(
   const headers = new Headers(options.headers);
   headers.set("Content-Type", "application/json");
   headers.set("Accept", "application/json");
-
-  const needAuth = opts?.auth !== false;
-  if (needAuth) {
-    const token = getSessionToken();
-    if (token) {
-      headers.set("Authorization", `Bearer ${token}`);
-    } else {
-      const initData = getInitData();
-      if (initData) {
-        headers.set("Authorization", `tma ${initData}`);
-      } else if (DEV_MODE) {
-        headers.set("X-Dev-User-Id", "1");
-      }
-    }
-  }
+  authHeaders(headers, opts?.auth !== false);
 
   const base = apiBase(opts?.api ?? "app");
   let res: Response;
@@ -264,6 +308,47 @@ async function api<T>(
   }
 
   return body as T;
+}
+
+async function fetchBlob(
+  path: string,
+  fallbackName: string,
+): Promise<{ blob: Blob; filename: string }> {
+  const headers = new Headers();
+  headers.set("Accept", "application/zip, text/markdown;q=0.9, application/json;q=0.1");
+  authHeaders(headers, true);
+  const base = apiBase("app");
+  let res: Response;
+  try {
+    res = await fetch(`${base}${path}`, { headers, credentials: "include" });
+  } catch {
+    throw new Error(
+      `Cannot reach API at ${base}. Start the Go server (go run ./cmd/watch).`,
+    );
+  }
+  if (!res.ok) {
+    if (res.status === 401) clearSessionToken();
+    let message = res.statusText || `Request failed (${res.status})`;
+    try {
+      const body = await parseBody(res);
+      if (
+        body &&
+        typeof body === "object" &&
+        "error" in body &&
+        typeof (body as { error: unknown }).error === "string"
+      ) {
+        message = (body as { error: string }).error;
+      }
+    } catch {
+      /* keep status text */
+    }
+    throw new Error(message);
+  }
+  const blob = await res.blob();
+  return {
+    blob,
+    filename: filenameFromDisposition(res.headers.get("Content-Disposition")) || fallbackName,
+  };
 }
 
 async function storeAuth(res: AuthResponse): Promise<AuthResponse> {
@@ -364,24 +449,76 @@ export const client = {
     }),
   listNotes: () => api<Note[]>("/api/notes"),
   getNote: (id: string) => api<Note>(`/api/notes/${id}`),
-  createNote: (title: string, body = "") =>
+  createNote: (title: string, body = "", workspaceId?: string | null) =>
     api<Note>("/api/notes", {
       method: "POST",
-      body: JSON.stringify({ title, body }),
+      body: JSON.stringify({
+        title,
+        body,
+        workspace_id: workspaceId || undefined,
+      }),
     }),
   updateNote: (id: string, title: string, body: string) =>
     api<Note>(`/api/notes/${id}`, {
       method: "PATCH",
       body: JSON.stringify({ title, body }),
     }),
+  moveNote: (id: string, workspaceId: string | null) =>
+    api<Note>(`/api/notes/${id}/workspace`, {
+      method: "PATCH",
+      body: JSON.stringify({ workspace_id: workspaceId }),
+    }),
   deleteNote: (id: string) =>
     api<void>(`/api/notes/${id}`, { method: "DELETE" }),
+  listGraph: (parentId?: string | null) =>
+    api<GraphPayload>(
+      `/api/graph${parentId ? `?parent_id=${encodeURIComponent(parentId)}` : ""}`,
+    ),
+  listWorkspaces: () => api<Workspace[]>("/api/workspaces"),
+  getWorkspace: (id: string) => api<Workspace>(`/api/workspaces/${id}`),
+  createWorkspace: (title: string, parentId?: string | null) =>
+    api<Workspace>("/api/workspaces", {
+      method: "POST",
+      body: JSON.stringify({
+        title,
+        parent_id: parentId || undefined,
+      }),
+    }),
+  updateWorkspace: (
+    id: string,
+    patch: { title?: string; parent_id?: string | null },
+  ) =>
+    api<Workspace>(`/api/workspaces/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  deleteWorkspace: (id: string) =>
+    api<void>(`/api/workspaces/${id}`, { method: "DELETE" }),
+  exportWorkspace: async (id: string, title?: string) => {
+    const { blob, filename } = await fetchBlob(
+      `/api/workspaces/${id}/export`,
+      `${title || "Workspace"}.zip`,
+    );
+    return saveFile(blob, filename);
+  },
+  exportNote: async (id: string, title?: string) => {
+    const { blob, filename } = await fetchBlob(
+      `/api/notes/${id}/export`,
+      `${title || "Untitled"}.md`,
+    );
+    return saveFile(blob, filename);
+  },
   listChecklists: () => api<Checklist[]>("/api/checklists"),
   getChecklist: (id: string) => api<Checklist>(`/api/checklists/${id}`),
   createChecklist: (input: ChecklistInput) =>
     api<Checklist>("/api/checklists", {
       method: "POST",
       body: JSON.stringify(input),
+    }),
+  moveChecklist: (id: string, workspaceId: string | null) =>
+    api<Checklist>(`/api/checklists/${id}/workspace`, {
+      method: "PATCH",
+      body: JSON.stringify({ workspace_id: workspaceId }),
     }),
   updateChecklist: (id: string, input: ChecklistInput) =>
     api<Checklist>(`/api/checklists/${id}`, {

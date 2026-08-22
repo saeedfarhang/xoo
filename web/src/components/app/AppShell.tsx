@@ -4,27 +4,29 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   client,
   getSessionToken,
-  type Checklist,
+  type GraphPayload,
   type Me,
-  type Note,
+  type Workspace,
 } from "@/lib/api";
+import { ExportCancelled } from "@/lib/saveFile";
 import { AccountSettings } from "@/components/AccountSettings";
+import { ActionSheet } from "@/components/ActionSheet";
 import { BrandMark } from "@/components/BrandMark";
 import { LoginGate } from "@/components/LoginGate";
 import {
   applyTelegramChrome,
   hapticImpact,
+  hapticNotify,
   hapticSelect,
 } from "@/lib/telegram";
 import { useTheme } from "@/lib/theme";
 import { ChecklistEditor } from "./ChecklistEditor";
-import { ChecklistsList } from "./ChecklistsList";
 import { useTelegramBack } from "./hooks";
-import { BackIcon, MoonIcon, SunIcon } from "./icons";
+import { BackIcon, ExportIcon, MoonIcon, SunIcon } from "./icons";
 import { ListSkeleton } from "./ListSkeleton";
 import { NoteEditor } from "./NoteEditor";
-import { NotesList } from "./NotesList";
-import type { Tab, View } from "./types";
+import { WorkspaceGraph } from "./WorkspaceGraph";
+import type { View } from "./types";
 import styles from "../AppShell.module.css";
 
 export function AppShell() {
@@ -33,28 +35,43 @@ export function AppShell() {
   const [authChecked, setAuthChecked] = useState(false);
   const [me, setMe] = useState<Me | null>(null);
   const [showAccount, setShowAccount] = useState(false);
-  const [tab, setTab] = useState<Tab>("notes");
-  const [view, setView] = useState<View>({ kind: "list" });
-  const [notes, setNotes] = useState<Note[]>([]);
-  const [checklists, setChecklists] = useState<Checklist[]>([]);
+  const [view, setView] = useState<View>({ kind: "graph", workspaceId: null });
+  const [graph, setGraph] = useState<GraphPayload | null>(null);
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [userLabel, setUserLabel] = useState("");
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameTitle, setRenameTitle] = useState("");
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportToast, setExportToast] = useState<string | null>(null);
 
-  const refresh = useCallback(async () => {
+  const graphId =
+    view.kind === "graph"
+      ? view.workspaceId
+      : view.kind === "note" || view.kind === "checklist"
+        ? view.returnTo
+        : null;
+
+  const loadGraph = useCallback(async (workspaceId: string | null) => {
+    const [g, all] = await Promise.all([
+      client.listGraph(workspaceId),
+      client.listWorkspaces(),
+    ]);
+    setGraph(g);
+    setWorkspaces(all);
+  }, []);
+
+  const bootstrap = useCallback(async () => {
     setError(null);
     try {
-      const [profile, n, c] = await Promise.all([
-        client.me(),
-        client.listNotes(),
-        client.listChecklists(),
-      ]);
+      const profile = await client.me();
       setMe(profile);
       setUserLabel(
         profile.first_name || profile.username || `User ${profile.id}`,
       );
-      setNotes(n);
-      setChecklists(c);
+      await loadGraph(null);
       setAuthed(true);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Failed to load";
@@ -73,7 +90,7 @@ export function AppShell() {
       setLoading(false);
       setAuthChecked(true);
     }
-  }, []);
+  }, [loadGraph]);
 
   useEffect(() => {
     const hasLink =
@@ -86,12 +103,12 @@ export function AppShell() {
       return;
     }
     if (getSessionToken() || process.env.NEXT_PUBLIC_DEV_MODE === "true") {
-      void refresh();
+      void bootstrap();
     } else {
       setLoading(false);
       setAuthChecked(true);
     }
-  }, [refresh]);
+  }, [bootstrap]);
 
   useEffect(() => {
     applyTelegramChrome(theme);
@@ -107,29 +124,43 @@ export function AppShell() {
         );
       }
       setLoading(true);
-      void refresh();
+      setView({ kind: "graph", workspaceId: null });
+      void bootstrap();
     },
-    [refresh],
+    [bootstrap],
   );
 
   const onSignedOut = useCallback(() => {
     setAuthed(false);
     setMe(null);
     setShowAccount(false);
-    setNotes([]);
-    setChecklists([]);
+    setGraph(null);
+    setWorkspaces([]);
     setUserLabel("");
     setError(null);
   }, []);
 
-  const goList = useCallback(() => {
-    setView({ kind: "list" });
-  }, []);
+  const goGraph = useCallback((workspaceId: string | null) => {
+    setView({ kind: "graph", workspaceId });
+    setLoading(true);
+    void loadGraph(workspaceId)
+      .catch((e) => {
+        setError(e instanceof Error ? e.message : "Failed to load");
+      })
+      .finally(() => setLoading(false));
+  }, [loadGraph]);
 
   const leaveEditor = useCallback(async () => {
-    await refresh();
-    setView({ kind: "list" });
-  }, [refresh]);
+    const back =
+      view.kind === "note" || view.kind === "checklist" ? view.returnTo : null;
+    setView({ kind: "graph", workspaceId: back });
+    setLoading(true);
+    try {
+      await loadGraph(back);
+    } finally {
+      setLoading(false);
+    }
+  }, [loadGraph, view]);
 
   const editorBackRef = useRef<(() => void) | null>(null);
 
@@ -141,16 +172,48 @@ export function AppShell() {
     void leaveEditor();
   }, [leaveEditor]);
 
-  useTelegramBack(view.kind !== "list", requestEditorBack);
+  const graphBack = useCallback(() => {
+    if (view.kind !== "graph" || !view.workspaceId) return;
+    const parentId = graph?.current?.parent_id ?? null;
+    goGraph(parentId);
+  }, [goGraph, graph, view]);
 
-  const openTab = (t: Tab) => {
-    if (t === tab && view.kind === "list") return;
-    hapticSelect();
-    setTab(t);
-    setView({ kind: "list" });
+  const inEditor = view.kind === "note" || view.kind === "checklist";
+  const inNestedGraph = view.kind === "graph" && view.workspaceId !== null;
+
+  useTelegramBack(
+    inEditor || inNestedGraph,
+    inEditor ? requestEditorBack : graphBack,
+  );
+
+  const mutateGraph = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      await loadGraph(graphId);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed");
+    }
   };
 
-  const inEditor = view.kind !== "list";
+  const runExport = async (fn: () => Promise<unknown>, preparing: string) => {
+    if (exporting) return;
+    setExporting(true);
+    setExportToast(preparing);
+    setError(null);
+    try {
+      await fn();
+      hapticNotify("success");
+      setExportToast("Export ready");
+      window.setTimeout(() => setExportToast((cur) => (cur === "Export ready" ? null : cur)), 1800);
+    } catch (e) {
+      setExportToast(null);
+      if (e instanceof ExportCancelled) return;
+      hapticNotify("error");
+      setError(e instanceof Error ? e.message : "Export failed");
+    } finally {
+      setExporting(false);
+    }
+  };
 
   if (!authChecked) {
     return (
@@ -206,6 +269,11 @@ export function AppShell() {
     );
   }
 
+  const headerTitle =
+    view.kind === "graph" && graph?.current
+      ? graph.current.title
+      : userLabel;
+
   return (
     <div className={styles.shell} data-view={view.kind}>
       {view.kind !== "note" ? (
@@ -215,10 +283,20 @@ export function AppShell() {
               type="button"
               className={styles.backBtn}
               onClick={requestEditorBack}
-              aria-label="Back to list"
+              aria-label="Back"
             >
               <BackIcon />
               <span>Back</span>
+            </button>
+          ) : inNestedGraph ? (
+            <button
+              type="button"
+              className={styles.backBtn}
+              onClick={graphBack}
+              aria-label="Back"
+            >
+              <BackIcon />
+              <span>{graph?.parent?.title || "Back"}</span>
             </button>
           ) : (
             <button
@@ -233,55 +311,62 @@ export function AppShell() {
               <BrandMark size={28} className={styles.brandMark} />
               <div className={styles.brandText}>
                 <span className={styles.brandName}>Biblique</span>
-                {userLabel ? (
-                  <span className={styles.brandSub}>{userLabel}</span>
+                {headerTitle ? (
+                  <span className={styles.brandSub}>{headerTitle}</span>
                 ) : null}
               </div>
             </button>
           )}
-          <button
-            type="button"
-            className={styles.themeBtn}
-            onClick={() => {
-              hapticImpact("soft");
-              toggle();
-            }}
-            aria-label={
-              theme === "dark" ? "Switch to light mode" : "Switch to dark mode"
-            }
-            title={theme === "dark" ? "Light mode" : "Dark mode"}
-          >
-            {theme === "dark" ? <SunIcon /> : <MoonIcon />}
-          </button>
+          {inNestedGraph ? (
+            <button
+              type="button"
+              className={styles.graphHeadTitle}
+              onClick={() => {
+                hapticSelect();
+                setRenameTitle(graph?.current?.title || "");
+                setRenameOpen(true);
+              }}
+              aria-label={`Rename ${headerTitle || "workspace"}`}
+            >
+              {headerTitle}
+            </button>
+          ) : null}
+          <div className={styles.headerActions}>
+            {inNestedGraph ? (
+              <button
+                type="button"
+                className={styles.themeBtn}
+                disabled={exporting}
+                onClick={() => {
+                  hapticSelect();
+                  setExportOpen(true);
+                }}
+                aria-label="Export workspace as Markdown folder"
+                title="Export Markdown folder"
+              >
+                <ExportIcon />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className={styles.themeBtn}
+              onClick={() => {
+                hapticImpact("soft");
+                toggle();
+              }}
+              aria-label={
+                theme === "dark" ? "Switch to light mode" : "Switch to dark mode"
+              }
+              title={theme === "dark" ? "Light mode" : "Dark mode"}
+            >
+              {theme === "dark" ? <SunIcon /> : <MoonIcon />}
+            </button>
+          </div>
         </header>
       ) : null}
 
-      {!inEditor ? (
-        <div className={styles.tabs} role="tablist" aria-label="Sections">
-          <div className={styles.tabThumb} data-active={tab} aria-hidden />
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "notes"}
-            className={`${styles.tab} ${tab === "notes" ? styles.tabActive : ""}`}
-            onClick={() => openTab("notes")}
-          >
-            Notes
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "checklists"}
-            className={`${styles.tab} ${tab === "checklists" ? styles.tabActive : ""}`}
-            onClick={() => openTab("checklists")}
-          >
-            Checklists
-          </button>
-        </div>
-      ) : null}
-
       <main className={styles.main}>
-        {error && !inEditor ? (
+        {error && view.kind === "graph" ? (
           <div className={styles.errorBanner} role="alert">
             <p>{error}</p>
             <button
@@ -289,7 +374,7 @@ export function AppShell() {
               className={styles.ghostBtn}
               onClick={() => {
                 setLoading(true);
-                void refresh();
+                void bootstrap();
               }}
             >
               Retry
@@ -297,79 +382,176 @@ export function AppShell() {
           </div>
         ) : null}
 
-        {loading ? <ListSkeleton /> : null}
+        {loading && view.kind === "graph" ? <ListSkeleton /> : null}
 
-        {!loading && view.kind === "list" && tab === "notes" ? (
-          <NotesList
-            notes={notes}
-            onCreate={() => {
-              hapticImpact("light");
-              setView({ kind: "note", id: "new" });
+        {!loading && view.kind === "graph" && graph ? (
+          <WorkspaceGraph
+            graph={graph}
+            allWorkspaces={workspaces}
+            onOpenWorkspace={(id) => goGraph(id)}
+            onOpenNote={(id) =>
+              setView({
+                kind: "note",
+                id,
+                returnTo: view.workspaceId,
+              })
+            }
+            onOpenChecklist={(id) =>
+              setView({
+                kind: "checklist",
+                id,
+                returnTo: view.workspaceId,
+              })
+            }
+            onCreateWorkspace={(title) =>
+              void mutateGraph(() =>
+                client.createWorkspace(title, view.workspaceId),
+              )
+            }
+            onRenameWorkspace={(id, title) =>
+              void mutateGraph(() =>
+                client.updateWorkspace(id, { title }),
+              )
+            }
+            onExportWorkspace={(id) => {
+              const title =
+                workspaces.find((w) => w.id === id)?.title || "workspace";
+              void runExport(
+                () => client.exportWorkspace(id, title),
+                `Exporting ${title}…`,
+              );
             }}
-            onOpen={(id) => {
-              hapticImpact("light");
-              setView({ kind: "note", id });
+            onExportNote={(id) => {
+              void runExport(() => client.exportNote(id), "Exporting note…");
             }}
+            onCreateNote={() =>
+              setView({
+                kind: "note",
+                id: "new",
+                returnTo: view.workspaceId,
+              })
+            }
+            onCreateChecklist={() =>
+              setView({
+                kind: "checklist",
+                id: "new",
+                returnTo: view.workspaceId,
+              })
+            }
+            onMoveWorkspace={(id, parentId) =>
+              void mutateGraph(() =>
+                client.updateWorkspace(id, { parent_id: parentId }),
+              )
+            }
+            onMoveNote={(id, workspaceId) =>
+              void mutateGraph(() => client.moveNote(id, workspaceId))
+            }
+            onMoveChecklist={(id, workspaceId) =>
+              void mutateGraph(() => client.moveChecklist(id, workspaceId))
+            }
+            onDeleteWorkspace={(id) =>
+              void mutateGraph(() => client.deleteWorkspace(id))
+            }
+            onDeleteNote={(id) =>
+              void mutateGraph(() => client.deleteNote(id))
+            }
+            onDeleteChecklist={(id) =>
+              void mutateGraph(() => client.deleteChecklist(id))
+            }
           />
         ) : null}
 
-        {!loading && view.kind === "list" && tab === "checklists" ? (
-          <ChecklistsList
-            checklists={checklists}
-            onCreate={() => {
-              hapticImpact("light");
-              setView({ kind: "checklist", id: "new" });
+        {renameOpen && graph?.current ? (
+          <form
+            className={styles.graphPrompt}
+            onSubmit={(e) => {
+              e.preventDefault();
+              const id = graph.current?.id;
+              const title = renameTitle.trim() || "Workspace";
+              setRenameOpen(false);
+              if (!id) return;
+              void mutateGraph(() => client.updateWorkspace(id, { title }));
             }}
-            onOpen={(id) => {
-              hapticImpact("light");
-              setView({ kind: "checklist", id });
-            }}
-            onRefresh={refresh}
-          />
+          >
+            <label>
+              Workspace name
+              <input
+                autoFocus
+                value={renameTitle}
+                onChange={(e) => setRenameTitle(e.target.value)}
+                placeholder="e.g. Home"
+              />
+            </label>
+            <div className={styles.graphPromptRow}>
+              <button
+                type="button"
+                className={styles.ghostBtn}
+                onClick={() => setRenameOpen(false)}
+              >
+                Cancel
+              </button>
+              <button type="submit" className={styles.primaryBtn}>
+                Save
+              </button>
+            </div>
+          </form>
         ) : null}
 
-        {!loading && view.kind === "note" ? (
+        {view.kind === "note" ? (
           <NoteEditor
             id={view.id}
-            onCreated={(note) => {
-              setNotes((prev) => [note, ...prev.filter((n) => n.id !== note.id)]);
-              setView({ kind: "note", id: note.id });
-            }}
-            onSynced={(note) => {
-              setNotes((prev) => [note, ...prev.filter((n) => n.id !== note.id)]);
-            }}
-            onBack={(note) => {
-              if (note) {
-                setNotes((prev) => [
-                  note,
-                  ...prev.filter((n) => n.id !== note.id),
-                ]);
-              }
-              setView({ kind: "list" });
-            }}
-            onDeleted={(noteId) => {
-              setNotes((prev) => prev.filter((n) => n.id !== noteId));
-              setView({ kind: "list" });
-            }}
-            onCancel={goList}
+            workspaceId={view.returnTo}
+            onCreated={() => {}}
+            onSynced={() => {}}
+            onBack={() => void leaveEditor()}
+            onDeleted={() => void leaveEditor()}
+            onCancel={() => void leaveEditor()}
             registerBack={(fn) => {
               editorBackRef.current = fn;
             }}
           />
         ) : null}
 
-        {!loading && view.kind === "checklist" ? (
+        {view.kind === "checklist" ? (
           <ChecklistEditor
             id={view.id}
+            workspaceId={view.returnTo}
             onBack={leaveEditor}
-            onCancel={goList}
-            onOpen={(id) => setView({ kind: "checklist", id })}
+            onCancel={() => void leaveEditor()}
+            onOpen={(id) =>
+              setView({
+                kind: "checklist",
+                id,
+                returnTo: view.returnTo,
+              })
+            }
             registerBack={(fn) => {
               editorBackRef.current = fn;
             }}
           />
         ) : null}
       </main>
+      <ActionSheet
+        open={exportOpen && !!graph?.current}
+        title={`Export ${graph?.current?.title || "workspace"}?`}
+        message="Notes become .md files in nested folders, written exactly as they are. Checklists aren’t included."
+        actions={[{ id: "confirm", label: "Export Markdown folder" }]}
+        onClose={() => setExportOpen(false)}
+        onPick={(id) => {
+          setExportOpen(false);
+          const current = graph?.current;
+          if (id !== "confirm" || !current) return;
+          void runExport(
+            () => client.exportWorkspace(current.id, current.title),
+            `Exporting ${current.title}…`,
+          );
+        }}
+      />
+      {exportToast ? (
+        <p className={styles.exportToast} role="status">
+          {exportToast}
+        </p>
+      ) : null}
     </div>
   );
 }

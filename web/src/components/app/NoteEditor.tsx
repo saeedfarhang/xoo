@@ -9,14 +9,16 @@ import {
   type MarkdownEditorHandle,
 } from "@/components/MarkdownEditor";
 import { hapticNotify, hapticSelect } from "@/lib/telegram";
+import { ExportCancelled, saveMarkdown } from "@/lib/saveFile";
 import { useKeyboardInset } from "./hooks";
-import { BackIcon, TrashIcon } from "./icons";
+import { BackIcon, ExportIcon, TrashIcon } from "./icons";
 import { ListSkeleton } from "./ListSkeleton";
 import { nextDirMode, resolveTextDir, type DirMode } from "./textDir";
 import styles from "../AppShell.module.css";
 
 export function NoteEditor({
   id,
+  workspaceId,
   onCreated,
   onSynced,
   onBack,
@@ -25,6 +27,7 @@ export function NoteEditor({
   registerBack,
 }: {
   id: string | "new";
+  workspaceId?: string | null;
   onCreated: (note: Note) => void;
   onSynced: (note: Note) => void;
   onBack: (note: Note | null) => void;
@@ -47,6 +50,7 @@ export function NoteEditor({
     "idle",
   );
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [dirMode, setDirMode] = useState<DirMode>("auto");
   const titleInputRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<MarkdownEditorHandle>(null);
@@ -92,7 +96,11 @@ export function NoteEditor({
       try {
         let n: Note;
         if (!noteIdRef.current) {
-          n = await client.createNote(nextTitle || "Untitled", nextBody);
+          n = await client.createNote(
+            nextTitle || "Untitled",
+            nextBody,
+            workspaceId,
+          );
           setNoteId(n.id);
           noteIdRef.current = n.id;
           if (!createdNotified.current) {
@@ -123,7 +131,7 @@ export function NoteEditor({
       }
     });
     return persistLock.current;
-  }, [onCreated, onSynced]);
+  }, [onCreated, onSynced, workspaceId]);
 
   const scheduleSave = useCallback(() => {
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
@@ -219,6 +227,21 @@ export function NoteEditor({
     }, 40);
   };
 
+  const exportCurrent = async () => {
+    setExporting(true);
+    setError(null);
+    try {
+      await saveMarkdown(titleVal.current, bodyVal.current);
+      hapticNotify("success");
+    } catch (e) {
+      if (e instanceof ExportCancelled) return;
+      hapticNotify("error");
+      setError(e instanceof Error ? e.message : "Export failed");
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const remove = async () => {
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
     if (!noteId) {
@@ -241,13 +264,15 @@ export function NoteEditor({
   const textDir = resolveTextDir(dirMode, body.trim() || title);
 
   const statusLabel =
-    status === "saving" || saving
-      ? "Saving…"
-      : status === "saved" && !dirty
-        ? "Saved"
-        : dirty
-          ? "Editing"
-          : "";
+    exporting
+      ? "Exporting…"
+      : status === "saving" || saving
+        ? "Saving…"
+        : status === "saved" && !dirty
+          ? "Saved"
+          : dirty
+            ? "Editing"
+            : "";
 
   const titleField = (
     <input
@@ -326,6 +351,19 @@ export function NoteEditor({
           }}
         >
           {mode === "write" ? "Read" : "Edit"}
+        </button>
+        <button
+          type="button"
+          className={styles.noteBarIcon}
+          disabled={exporting || saving}
+          aria-label="Export note as Markdown"
+          title="Export Markdown"
+          onClick={() => {
+            hapticSelect();
+            void exportCurrent();
+          }}
+        >
+          <ExportIcon />
         </button>
         <button
           type="button"

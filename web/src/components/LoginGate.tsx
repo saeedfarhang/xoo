@@ -152,6 +152,11 @@ export function LoginGate({ onAuthed }: Props) {
           if (!cancelled) finish();
           return;
         }
+        if (DEV_MODE) {
+          const res = await authDev();
+          if (!cancelled) finish(res.user);
+          return;
+        }
         const initData = await waitForInitData();
         if (initData) {
           const res = await authTelegramInitData(initData, {
@@ -162,11 +167,6 @@ export function LoginGate({ onAuthed }: Props) {
           return;
         }
         void reportAuthProbe({ stage: "login-no-credentials", ...probe });
-        if (DEV_MODE) {
-          const res = await authDev();
-          if (!cancelled) finish(res.user);
-          return;
-        }
       } catch (e) {
         clearSessionToken();
         if (!cancelled) {
@@ -244,6 +244,28 @@ export function LoginGate({ onAuthed }: Props) {
 
         {!busy ? (
           <>
+            {DEV_MODE ? (
+              <button
+                type="button"
+                className={styles.primary}
+                onClick={async () => {
+                  setError(null);
+                  setBusy(true);
+                  try {
+                    const res = await authDev();
+                    finish(res.user);
+                  } catch (e) {
+                    setError(
+                      e instanceof Error ? e.message : "Dev sign-in failed",
+                    );
+                    setBusy(false);
+                  }
+                }}
+              >
+                Continue as Dev
+              </button>
+            ) : null}
+
             {BOT_USERNAME ? (
               <div className={styles.widget} ref={widgetHost} />
             ) : (

@@ -130,6 +130,18 @@
   transform: scale(0.96);
 }
 
+.themeBtn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+
 .tabs {
   position: relative;
   display: grid;
@@ -848,6 +860,11 @@
   color: var(--text-muted);
   border-radius: 10px;
   cursor: pointer;
+}
+
+.noteBarIcon:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .noteError {
@@ -1881,4 +1898,231 @@
     animation: none !important;
     transition: none !important;
   }
+}
+
+.shell[data-view="graph"] .header {
+  border-bottom-color: transparent;
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+}
+
+.shell[data-view="graph"] .main {
+  padding: 0;
+  overflow: hidden;
+}
+
+.graphHeadTitle {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  padding: 0.2rem 0.45rem;
+  margin: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.graphHeadTitle:hover,
+.graphHeadTitle:focus-visible {
+  background: color-mix(in srgb, var(--highlight) 12%, transparent);
+}
+
+.graphWrap {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.graphStage {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+  background:
+    radial-gradient(
+      closest-side at 50% 48%,
+      color-mix(in srgb, var(--highlight) 10%, transparent),
+      transparent 72%
+    );
+}
+
+.graphWorld {
+  position: absolute;
+  inset: 8%;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.graphNode {
+  position: absolute;
+  border: none;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  box-shadow: none;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  border-radius: 50%;
+}
+
+.graphDisc {
+  border-radius: 50%;
+  pointer-events: none;
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--highlight) 22%, transparent);
+}
+
+.graphNode_workspace {
+  background: color-mix(in srgb, var(--highlight) 78%, var(--bg-elevated));
+  color: #fff;
+}
+
+.graphNode_note {
+  background: var(--bg-elevated);
+  border: 2px solid color-mix(in srgb, var(--highlight) 55%, var(--border));
+  color: var(--text);
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+.graphNode_checklist {
+  background: color-mix(in srgb, var(--highlight) 18%, var(--bg-elevated));
+  border: 2px dashed color-mix(in srgb, var(--highlight) 50%, var(--border));
+  color: var(--text);
+}
+
+.graphNode_idle {
+  background: color-mix(in srgb, var(--text-muted) 20%, var(--bg-elevated));
+  border: 2px dashed color-mix(in srgb, var(--text-muted) 42%, var(--border));
+  box-shadow: none;
+  color: var(--text-muted);
+  filter: grayscale(0.45);
+}
+
+.graphNode:hover,
+.graphNode:focus-visible {
+  outline: none;
+  z-index: 2;
+}
+
+.graphNode:hover .graphDisc,
+.graphNode:focus-visible .graphDisc {
+  filter: brightness(1.08);
+}
+
+.graphNode:hover .graphNode_idle,
+.graphNode:focus-visible .graphNode_idle {
+  filter: grayscale(0.45) brightness(1.08);
+}
+
+.graphLabel {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  transform-origin: center top;
+  white-space: nowrap;
+  max-width: 9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.72rem;
+  font-weight: 650;
+  color: var(--text);
+  text-shadow: 0 1px 8px var(--bg);
+  pointer-events: none;
+}
+
+.graphEmpty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  padding: 2rem;
+  text-align: center;
+}
+
+.graphEmpty p {
+  margin: 0;
+  max-width: 18rem;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.main > .graphPrompt {
+  position: fixed;
+}
+
+.graphPrompt {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 30;
+  width: min(20rem, calc(100% - 2rem));
+  padding: 1rem;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  box-shadow: 0 18px 40px color-mix(in srgb, var(--text) 12%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.graphPrompt label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.graphPrompt input {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 0.65rem 0.75rem;
+  min-height: 44px;
+}
+
+.graphPromptRow {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.exportToast {
+  position: fixed;
+  left: 50%;
+  bottom: max(1.25rem, calc(env(safe-area-inset-bottom, 0px) + 0.75rem));
+  transform: translateX(-50%);
+  z-index: 45;
+  margin: 0;
+  max-width: min(22rem, calc(100% - 2rem));
+  padding: 0.7rem 1rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
+  box-shadow: 0 10px 28px color-mix(in srgb, var(--text) 12%, transparent);
+  color: var(--text);
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-align: center;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
