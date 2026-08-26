@@ -28,6 +28,7 @@ func formatHelp() string {
 /notes — browse notes
 /lists — browse checklists
 /today — today’s lists & dues
+/reset — reset your backup password
 /start — home menu
 
 Tap a checklist item to toggle it. Use <b>Open app</b> when you need the full editor.

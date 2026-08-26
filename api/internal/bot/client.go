@@ -171,6 +171,7 @@ func (c *Client) registerCommands() {
 		{Command: "notes", Description: "Browse your notes"},
 		{Command: "lists", Description: "Browse checklists"},
 		{Command: "today", Description: "Today’s lists & dues"},
+		{Command: "reset", Description: "Reset backup password"},
 		{Command: "help", Description: "What you can do here"},
 	}
 	cfg := tgbotapi.NewSetMyCommands(cmds...)

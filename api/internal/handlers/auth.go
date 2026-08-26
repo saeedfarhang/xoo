@@ -244,11 +244,11 @@ func (a *API) handleSetCredentials(w http.ResponseWriter, r *http.Request) {
 	}
 	login, err := auth.NormalizeLoginUsername(body.Username)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, "invalid username")
 		return
 	}
 	if err := auth.ValidatePassword(body.Password); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, "weak password")
 		return
 	}
 
@@ -277,7 +277,7 @@ func (a *API) handleSetCredentials(w http.ResponseWriter, r *http.Request) {
 	}
 	hash, err := auth.HashPassword(body.Password)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusInternalServerError, "failed to save credentials")
 		return
 	}
 	if err := a.Store.SetUserCredentials(uid, login, hash); err != nil {

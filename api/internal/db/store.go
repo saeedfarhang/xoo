@@ -163,6 +163,9 @@ func (s *Store) migrate() error {
 	if err := s.migrateUsersAuth(); err != nil {
 		return err
 	}
+	if err := s.migratePasswordResets(); err != nil {
+		return err
+	}
 	return s.migrateWorkspaces()
 }
 
@@ -196,6 +199,18 @@ BEGIN
   END IF;
 END $$`)
 	return nil
+}
+
+func (s *Store) migratePasswordResets() error {
+	_, err := s.exec(`
+CREATE TABLE IF NOT EXISTS password_resets (
+  telegram_id BIGINT PRIMARY KEY REFERENCES users(telegram_id) ON DELETE CASCADE,
+  code_hash TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+)`)
+	return err
 }
 
 func (s *Store) migrateWorkspaces() error {
@@ -537,6 +552,58 @@ SELECT telegram_id FROM users WHERE login_username=? AND telegram_id <> ?`,
 		return false, err
 	}
 	return true, nil
+}
+
+type PasswordReset struct {
+	TelegramID int64
+	CodeHash   string
+	ExpiresAt  time.Time
+	Attempts   int
+}
+
+func (s *Store) PutPasswordReset(telegramID int64, codeHash string, expires time.Time) error {
+	now := fmtTime(time.Now())
+	_, err := s.exec(`
+INSERT INTO password_resets (telegram_id, code_hash, expires_at, attempts, created_at)
+VALUES (?, ?, ?, 0, ?)
+ON CONFLICT (telegram_id) DO UPDATE SET
+  code_hash = EXCLUDED.code_hash,
+  expires_at = EXCLUDED.expires_at,
+  attempts = 0,
+  created_at = EXCLUDED.created_at`,
+		telegramID, codeHash, fmtTime(expires), now)
+	return err
+}
+
+func (s *Store) GetPasswordReset(telegramID int64) (*PasswordReset, error) {
+	var row PasswordReset
+	var exp string
+	err := s.queryRow(`
+SELECT telegram_id, code_hash, expires_at, attempts
+FROM password_resets WHERE telegram_id=?`, telegramID).Scan(
+		&row.TelegramID, &row.CodeHash, &exp, &row.Attempts)
+	if err != nil {
+		return nil, err
+	}
+	row.ExpiresAt = parseTime(exp)
+	return &row, nil
+}
+
+func (s *Store) IncrementResetAttempts(telegramID int64) (int, error) {
+	var attempts int
+	err := s.queryRow(`
+UPDATE password_resets SET attempts = attempts + 1
+WHERE telegram_id=?
+RETURNING attempts`, telegramID).Scan(&attempts)
+	if err != nil {
+		return 0, err
+	}
+	return attempts, nil
+}
+
+func (s *Store) DeletePasswordReset(telegramID int64) error {
+	_, err := s.exec(`DELETE FROM password_resets WHERE telegram_id=?`, telegramID)
+	return err
 }
 
 func (s *Store) ListNotes(userID int64) ([]models.Note, error) {

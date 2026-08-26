@@ -31,10 +31,14 @@ func (a *API) Router() http.Handler {
 	mux.HandleFunc("POST /api/auth/telegram", a.handleAuthTelegram)
 	mux.HandleFunc("POST /api/auth/probe", a.handleAuthProbe)
 	mux.HandleFunc("POST /api/auth/login", a.handleAuthLogin)
+	mux.HandleFunc("POST /api/auth/password-reset", a.handlePasswordResetRequest)
+	mux.HandleFunc("POST /api/auth/password-reset/confirm", a.handlePasswordResetConfirm)
 	mux.HandleFunc("POST /api/auth/dev", a.handleAuthDev)
 	mux.HandleFunc("POST /api/auth/logout", a.handleAuthLogout)
 	mux.HandleFunc("GET /api/me", a.withAuth(a.handleMe))
 	mux.HandleFunc("PUT /api/me/credentials", a.withAuth(a.handleSetCredentials))
+	mux.HandleFunc("POST /api/me/password-reset", a.withAuth(a.handleMePasswordResetRequest))
+	mux.HandleFunc("POST /api/me/password-reset/confirm", a.withAuth(a.handleMePasswordResetConfirm))
 	mux.HandleFunc("GET /api/graph", a.withAuth(a.handleGraph))
 	mux.HandleFunc("GET /api/workspaces", a.withAuth(a.handleListWorkspaces))
 	mux.HandleFunc("POST /api/workspaces", a.withAuth(a.handleCreateWorkspace))
@@ -337,8 +341,15 @@ func (a *API) handleRestoreSeriesDay(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		msg := err.Error()
-		if strings.Contains(msg, "date") || strings.Contains(msg, "not a repeating") {
-			writeError(w, http.StatusBadRequest, msg)
+		switch {
+		case strings.Contains(msg, "not a repeating"):
+			writeError(w, http.StatusBadRequest, "not a repeating series")
+			return
+		case strings.Contains(msg, "date required"):
+			writeError(w, http.StatusBadRequest, "date required")
+			return
+		case strings.Contains(msg, "invalid date") || strings.Contains(msg, "date"):
+			writeError(w, http.StatusBadRequest, "invalid date")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "failed to restore day")
@@ -414,9 +425,19 @@ func (a *API) handleReorderItems(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "checklist not found")
 			return
 		}
-		if strings.Contains(err.Error(), "item_ids") || strings.Contains(err.Error(), "unknown item") ||
-			strings.Contains(err.Error(), "duplicate item") {
-			writeError(w, http.StatusBadRequest, err.Error())
+		msg := err.Error()
+		switch {
+		case strings.Contains(msg, "item_ids required"):
+			writeError(w, http.StatusBadRequest, "item_ids required")
+			return
+		case strings.Contains(msg, "item_ids"):
+			writeError(w, http.StatusBadRequest, "item_ids must include every item")
+			return
+		case strings.Contains(msg, "unknown item"):
+			writeError(w, http.StatusBadRequest, "unknown item")
+			return
+		case strings.Contains(msg, "duplicate item"):
+			writeError(w, http.StatusBadRequest, "duplicate item")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "failed to reorder items")

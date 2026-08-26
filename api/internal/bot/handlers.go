@@ -3,13 +3,18 @@ package bot
 import (
 	"database/sql"
 	"errors"
+	"log"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/xooshe/xoo/api/internal/auth"
 	"github.com/xooshe/xoo/api/internal/models"
 )
 
 const pageSize = 6
+
+var resetCmdLimiter = auth.NewSimpleLimiter(15*time.Minute, 4)
 
 func (c *Client) handleCommand(chatID int64, userID int64, firstName, text string) {
 	cmd := strings.Fields(text)[0]
@@ -30,9 +35,42 @@ func (c *Client) handleCommand(chatID int64, userID int64, firstName, text strin
 		c.showLists(chatID, userID, 0, 0, false)
 	case "/today":
 		c.showToday(chatID, userID, 0, false)
+	case "/reset":
+		c.handleReset(chatID, userID)
 	default:
-		c.send(chatID, "Try /notes, /lists, /today — or /start for the menu.", menuMarkup(c.appURL(userID)))
+		c.send(chatID, "Try /notes, /lists, /today, /reset — or /start for the menu.", menuMarkup(c.appURL(userID)))
 	}
+}
+
+func (c *Client) handleReset(chatID, userID int64) {
+	key := "rstbot:" + strconv.FormatInt(userID, 10)
+	if !resetCmdLimiter.Allow(key) {
+		c.send(chatID, "Too many reset requests. Wait a few minutes, then try again.", menuMarkup(c.appURL(userID)))
+		return
+	}
+	u, err := c.store.GetUser(userID)
+	if err != nil || u == nil || !u.HasPassword {
+		c.send(chatID, "You don’t have a backup password yet. Open the app and set one in Account.", menuMarkup(c.appURL(userID)))
+		return
+	}
+	code, err := auth.GenerateResetCode()
+	if err != nil {
+		log.Printf("bot reset code: %v", err)
+		c.send(chatID, "Couldn’t start a reset. Try again in a moment.", menuMarkup(c.appURL(userID)))
+		return
+	}
+	hash, err := auth.HashResetCode(userID, code)
+	if err != nil {
+		log.Printf("bot reset hash: %v", err)
+		c.send(chatID, "Couldn’t start a reset. Try again in a moment.", menuMarkup(c.appURL(userID)))
+		return
+	}
+	if err := c.store.PutPasswordReset(userID, hash, auth.ResetExpiresAt()); err != nil {
+		log.Printf("bot reset store: %v", err)
+		c.send(chatID, "Couldn’t start a reset. Try again in a moment.", menuMarkup(c.appURL(userID)))
+		return
+	}
+	c.send(chatID, auth.ResetTelegramHTML(code), menuMarkup(c.appURL(userID)))
 }
 
 func (c *Client) handleCallback(chatID int64, messageID int, userID int64, data, callbackID string) {
@@ -67,7 +105,7 @@ func (c *Client) handleCallback(chatID int64, messageID int, userID int64, data,
 		itemID := strings.TrimPrefix(data, "done:")
 		c.markDone(chatID, userID, itemID, messageID, callbackID)
 	default:
-		c.answerCallback(callbackID, "Unknown action")
+		c.answerCallback(callbackID, "That isn’t available.")
 	}
 }
 
@@ -90,7 +128,7 @@ func (c *Client) showNote(chatID, userID int64, id string, messageID int, edit b
 	n, err := c.store.GetNote(userID, id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			c.send(chatID, "Note not found.", notesListMarkupLabeled(0, 0, nil, c.appURL(userID)))
+			c.send(chatID, "This note isn’t here anymore.", notesListMarkupLabeled(0, 0, nil, c.appURL(userID)))
 			return
 		}
 		c.send(chatID, "Couldn’t load note.", menuMarkup(c.appURL(userID)))
@@ -124,7 +162,7 @@ func (c *Client) showChecklist(chatID, userID int64, id string, messageID int, e
 	list, err := c.store.GetChecklist(userID, id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			c.send(chatID, "List not found.", listsListMarkupLabeled(0, 0, nil, c.appURL(userID)))
+			c.send(chatID, "This list isn’t here anymore.", listsListMarkupLabeled(0, 0, nil, c.appURL(userID)))
 			return
 		}
 		c.send(chatID, "Couldn’t load list.", menuMarkup(c.appURL(userID)))
@@ -157,13 +195,13 @@ func (c *Client) showToday(chatID, userID int64, messageID int, edit bool) {
 func (c *Client) toggleItem(chatID, userID int64, itemID string, messageID int, callbackID string) {
 	it, err := c.store.GetItemByID(userID, itemID)
 	if err != nil {
-		c.answerCallback(callbackID, "Item gone")
+		c.answerCallback(callbackID, "That item isn’t here anymore.")
 		return
 	}
 	next := !it.Done
 	_, err = c.store.UpdateItem(userID, it.ChecklistID, itemID, models.ItemInput{Done: &next})
 	if err != nil {
-		c.answerCallback(callbackID, "Failed")
+		c.answerCallback(callbackID, "Couldn’t update that item.")
 		return
 	}
 	if next {
@@ -177,7 +215,7 @@ func (c *Client) toggleItem(chatID, userID int64, itemID string, messageID int, 
 func (c *Client) markDone(chatID, userID int64, itemID string, messageID int, callbackID string) {
 	it, err := c.store.GetItemByID(userID, itemID)
 	if err != nil {
-		c.answerCallback(callbackID, "Item gone")
+		c.answerCallback(callbackID, "That item isn’t here anymore.")
 		return
 	}
 	if it.Done {
@@ -188,7 +226,7 @@ func (c *Client) markDone(chatID, userID int64, itemID string, messageID int, ca
 	done := true
 	_, err = c.store.UpdateItem(userID, it.ChecklistID, itemID, models.ItemInput{Done: &done})
 	if err != nil {
-		c.answerCallback(callbackID, "Failed")
+		c.answerCallback(callbackID, "Couldn’t update that item.")
 		return
 	}
 	c.answerCallback(callbackID, "Marked done")
