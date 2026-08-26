@@ -952,7 +952,7 @@
 
 @media (min-width: 880px) {
   .noteRead {
-    max-width: 42rem;
+    max-width: min(75vw, 100%);
     width: 100%;
     margin-inline: auto;
   }

@@ -525,7 +525,7 @@ export function WorkspaceGraph({
             };
             padsRef.current.set(node.id, pad);
             const showLabel =
-              node.kind === "workspace" || k > 1.15 || hovered;
+              node.kind === "workspace" || k >= 1 || hovered;
             const discClass = [
               styles.graphDisc,
               styles[`graphNode_${node.kind}`],

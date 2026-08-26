@@ -8,13 +8,16 @@ import {
   type FormEvent,
 } from "react";
 import {
+  authConfirmPasswordReset,
   authDev,
   authLogin,
+  authRequestPasswordReset,
   authTelegramInitData,
   authTelegramLink,
   authTelegramWidget,
   clearSessionToken,
   getSessionToken,
+  userMessage,
   type Me,
   type TelegramWidgetPayload,
   reportAuthProbe,
@@ -122,8 +125,14 @@ function collectAuthProbe(): Record<string, unknown> {
 export function LoginGate({ onAuthed }: Props) {
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [screen, setScreen] = useState<"login" | "reset-ask" | "reset-code">(
+    "login",
+  );
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [resetCode, setResetCode] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [newPassword2, setNewPassword2] = useState("");
   const widgetHost = useRef<HTMLDivElement>(null);
 
   const finish = useCallback(
@@ -170,7 +179,7 @@ export function LoginGate({ onAuthed }: Props) {
       } catch (e) {
         clearSessionToken();
         if (!cancelled) {
-          setError(e instanceof Error ? e.message : "Sign-in failed");
+          setError(userMessage(e, "telegram"));
         }
       } finally {
         if (!cancelled) setBusy(false);
@@ -182,7 +191,7 @@ export function LoginGate({ onAuthed }: Props) {
   }, [finish]);
 
   useEffect(() => {
-    if (busy || !BOT_USERNAME || !widgetHost.current) return;
+    if (busy || screen !== "login" || !BOT_USERNAME || !widgetHost.current) return;
     window.onTelegramAuth = async (user) => {
       setError(null);
       setBusy(true);
@@ -190,7 +199,7 @@ export function LoginGate({ onAuthed }: Props) {
         const res = await authTelegramWidget(user);
         finish(res.user);
       } catch (e) {
-        setError(e instanceof Error ? e.message : "Telegram sign-in failed");
+        setError(userMessage(e, "telegram"));
         setBusy(false);
       }
     };
@@ -207,7 +216,7 @@ export function LoginGate({ onAuthed }: Props) {
     return () => {
       delete window.onTelegramAuth;
     };
-  }, [busy, finish]);
+  }, [busy, finish, screen]);
 
   const onPasswordLogin = async (e: FormEvent) => {
     e.preventDefault();
@@ -217,10 +226,61 @@ export function LoginGate({ onAuthed }: Props) {
       const res = await authLogin(username, password);
       finish(res.user);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Login failed");
+      setError(userMessage(err, "signIn"));
       setBusy(false);
     }
   };
+
+  const sendResetCode = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      await authRequestPasswordReset(username);
+      setScreen("reset-code");
+    } catch (err) {
+      setError(userMessage(err, "reset"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onResetRequest = async (e: FormEvent) => {
+    e.preventDefault();
+    await sendResetCode();
+  };
+
+  const onResetConfirm = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (newPassword !== newPassword2) {
+      setError("Those passwords don’t match.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await authConfirmPasswordReset(
+        username,
+        resetCode,
+        newPassword,
+      );
+      finish(res.user);
+    } catch (err) {
+      setError(userMessage(err, "reset"));
+      setBusy(false);
+    }
+  };
+
+  const goLogin = () => {
+    setError(null);
+    setScreen("login");
+  };
+
+  const subtitle =
+    screen === "reset-ask"
+      ? "Enter your backup username. We’ll send a code to the Telegram account that created it."
+      : screen === "reset-code"
+        ? "If that username has a backup login, we sent a 6-digit code to Telegram. It expires in 10 minutes."
+        : "Sign in with Telegram once. Optionally add a username and password for backup access.";
 
   return (
     <div className={styles.gate}>
@@ -228,10 +288,7 @@ export function LoginGate({ onAuthed }: Props) {
         <div className={styles.brand}>
           <BrandMark size={56} className={styles.mark} alt="Biblique" />
           <h1 className={styles.title}>Biblique</h1>
-          <p className={styles.sub}>
-            Sign in with Telegram once. Optionally add a username and password
-            for backup access.
-          </p>
+          <p className={styles.sub}>{subtitle}</p>
         </div>
 
         {error ? (
@@ -240,9 +297,11 @@ export function LoginGate({ onAuthed }: Props) {
           </p>
         ) : null}
 
-        {busy ? <p className={styles.hint}>Signing in…</p> : null}
+        {busy && screen === "login" ? (
+          <p className={styles.hint}>Signing in…</p>
+        ) : null}
 
-        {!busy ? (
+        {screen === "login" && !busy ? (
           <>
             {DEV_MODE ? (
               <button
@@ -255,9 +314,7 @@ export function LoginGate({ onAuthed }: Props) {
                     const res = await authDev();
                     finish(res.user);
                   } catch (e) {
-                    setError(
-                      e instanceof Error ? e.message : "Dev sign-in failed",
-                    );
+                    setError(userMessage(e, "signIn"));
                     setBusy(false);
                   }
                 }}
@@ -304,7 +361,110 @@ export function LoginGate({ onAuthed }: Props) {
                 Sign in
               </button>
             </form>
+            <button
+              type="button"
+              className={styles.textBtn}
+              onClick={() => {
+                setError(null);
+                setScreen("reset-ask");
+              }}
+            >
+              Forgot password?
+            </button>
           </>
+        ) : null}
+
+        {screen === "reset-ask" ? (
+          <form className={styles.form} onSubmit={onResetRequest}>
+            <label className={styles.label}>
+              Username
+              <input
+                className={styles.input}
+                autoComplete="username"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                required
+                minLength={3}
+                autoFocus
+              />
+            </label>
+            <button type="submit" className={styles.primary} disabled={busy}>
+              {busy ? "Sending…" : "Send Telegram code"}
+            </button>
+            <button
+              type="button"
+              className={styles.textBtn}
+              onClick={goLogin}
+              disabled={busy}
+            >
+              Back to sign in
+            </button>
+          </form>
+        ) : null}
+
+        {screen === "reset-code" ? (
+          <form className={styles.form} onSubmit={onResetConfirm}>
+            <p className={styles.hint}>
+              Open the Biblique bot if you don’t see a message.
+            </p>
+            <label className={styles.label}>
+              Code
+              <input
+                className={`${styles.input} ${styles.codeInput}`}
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]*"
+                maxLength={8}
+                value={resetCode}
+                onChange={(e) => setResetCode(e.target.value)}
+                required
+                autoFocus
+              />
+            </label>
+            <label className={styles.label}>
+              New password
+              <input
+                className={styles.input}
+                type="password"
+                autoComplete="new-password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                required
+                minLength={8}
+              />
+            </label>
+            <label className={styles.label}>
+              Confirm password
+              <input
+                className={styles.input}
+                type="password"
+                autoComplete="new-password"
+                value={newPassword2}
+                onChange={(e) => setNewPassword2(e.target.value)}
+                required
+                minLength={8}
+              />
+            </label>
+            <button type="submit" className={styles.primary} disabled={busy}>
+              {busy ? "Saving…" : "Set new password"}
+            </button>
+            <button
+              type="button"
+              className={styles.textBtn}
+              onClick={() => void sendResetCode()}
+              disabled={busy}
+            >
+              Resend code
+            </button>
+            <button
+              type="button"
+              className={styles.textBtn}
+              onClick={goLogin}
+              disabled={busy}
+            >
+              Back to sign in
+            </button>
+          </form>
         ) : null}
       </div>
     </div>

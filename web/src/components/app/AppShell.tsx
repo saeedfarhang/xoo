@@ -4,6 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   client,
   getSessionToken,
+  isAuthError,
+  userMessage,
+  type ErrorAction,
   type GraphPayload,
   type Me,
   type Workspace,
@@ -71,21 +74,18 @@ export function AppShell() {
       setUserLabel(
         profile.first_name || profile.username || `User ${profile.id}`,
       );
-      await loadGraph(null);
       setAuthed(true);
+      await loadGraph(null);
     } catch (e) {
-      const msg = e instanceof Error ? e.message : "Failed to load";
-      if (
-        msg.includes("missing auth") ||
-        msg.includes("invalid session") ||
-        msg.includes("invalid telegram") ||
-        msg.includes("telegram login expired") ||
-        msg.includes("Unauthorized")
-      ) {
+      if (isAuthError(e)) {
         setAuthed(false);
         setMe(null);
+      } else {
+        setError(userMessage(e, "load"));
+        if (getSessionToken() || process.env.NEXT_PUBLIC_DEV_MODE === "true") {
+          setAuthed(true);
+        }
       }
-      setError(msg);
     } finally {
       setLoading(false);
       setAuthChecked(true);
@@ -145,7 +145,12 @@ export function AppShell() {
     setLoading(true);
     void loadGraph(workspaceId)
       .catch((e) => {
-        setError(e instanceof Error ? e.message : "Failed to load");
+        if (isAuthError(e)) {
+          setAuthed(false);
+          setMe(null);
+          return;
+        }
+        setError(userMessage(e, "load"));
       })
       .finally(() => setLoading(false));
   }, [loadGraph]);
@@ -186,12 +191,20 @@ export function AppShell() {
     inEditor ? requestEditorBack : graphBack,
   );
 
-  const mutateGraph = async (fn: () => Promise<unknown>) => {
+  const mutateGraph = async (
+    fn: () => Promise<unknown>,
+    action: ErrorAction = "save",
+  ) => {
     try {
       await fn();
       await loadGraph(graphId);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed");
+      if (isAuthError(e)) {
+        setAuthed(false);
+        setMe(null);
+        return;
+      }
+      setError(userMessage(e, action));
     }
   };
 
@@ -209,7 +222,12 @@ export function AppShell() {
       setExportToast(null);
       if (e instanceof ExportCancelled) return;
       hapticNotify("error");
-      setError(e instanceof Error ? e.message : "Export failed");
+      if (isAuthError(e)) {
+        setAuthed(false);
+        setMe(null);
+        return;
+      }
+      setError(userMessage(e, "export"));
     } finally {
       setExporting(false);
     }
@@ -404,14 +422,13 @@ export function AppShell() {
               })
             }
             onCreateWorkspace={(title) =>
-              void mutateGraph(() =>
-                client.createWorkspace(title, view.workspaceId),
+              void mutateGraph(
+                () => client.createWorkspace(title, view.workspaceId),
+                "create",
               )
             }
             onRenameWorkspace={(id, title) =>
-              void mutateGraph(() =>
-                client.updateWorkspace(id, { title }),
-              )
+              void mutateGraph(() => client.updateWorkspace(id, { title }))
             }
             onExportWorkspace={(id) => {
               const title =
@@ -439,24 +456,28 @@ export function AppShell() {
               })
             }
             onMoveWorkspace={(id, parentId) =>
-              void mutateGraph(() =>
-                client.updateWorkspace(id, { parent_id: parentId }),
+              void mutateGraph(
+                () => client.updateWorkspace(id, { parent_id: parentId }),
+                "move",
               )
             }
             onMoveNote={(id, workspaceId) =>
-              void mutateGraph(() => client.moveNote(id, workspaceId))
+              void mutateGraph(() => client.moveNote(id, workspaceId), "move")
             }
             onMoveChecklist={(id, workspaceId) =>
-              void mutateGraph(() => client.moveChecklist(id, workspaceId))
+              void mutateGraph(
+                () => client.moveChecklist(id, workspaceId),
+                "move",
+              )
             }
             onDeleteWorkspace={(id) =>
-              void mutateGraph(() => client.deleteWorkspace(id))
+              void mutateGraph(() => client.deleteWorkspace(id), "delete")
             }
             onDeleteNote={(id) =>
-              void mutateGraph(() => client.deleteNote(id))
+              void mutateGraph(() => client.deleteNote(id), "delete")
             }
             onDeleteChecklist={(id) =>
-              void mutateGraph(() => client.deleteChecklist(id))
+              void mutateGraph(() => client.deleteChecklist(id), "delete")
             }
           />
         ) : null}

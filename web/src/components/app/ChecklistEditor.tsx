@@ -12,6 +12,7 @@ import {
   client,
   leadMinutesFromOffsets,
   withLeadMinutes,
+  userMessage,
   type ApplyScope,
   type Checklist,
   type ChecklistInput,
@@ -171,7 +172,7 @@ export function ChecklistEditor({
         const c = await client.getChecklist(id);
         applyList(c);
       } catch (e) {
-        setError(e instanceof Error ? e.message : "Failed to load");
+        setError(userMessage(e, "load"));
       } finally {
         setLoading(false);
       }
@@ -201,7 +202,7 @@ export function ChecklistEditor({
       hapticNotify("success");
     } catch (e) {
       hapticNotify("error");
-      setError(e instanceof Error ? e.message : "Save failed");
+      setError(userMessage(e, "save"));
     } finally {
       setSaving(false);
     }
@@ -236,7 +237,7 @@ export function ChecklistEditor({
         applyList(c);
       } catch (err) {
         if (gen !== notifyPersistGen.current) return;
-        setError(err instanceof Error ? err.message : "Save failed");
+        setError(userMessage(err, "save"));
       }
     },
     [buildMetaInput],
@@ -304,7 +305,7 @@ export function ChecklistEditor({
       window.setTimeout(() => addRef.current?.focus(), 0);
     } catch (err) {
       hapticNotify("error");
-      setError(err instanceof Error ? err.message : "Add failed");
+      setError(userMessage(err, "add"));
     } finally {
       setSaving(false);
     }
@@ -323,7 +324,7 @@ export function ChecklistEditor({
       setItems((prev) =>
         prev.map((i) => (i.id === item.id ? { ...i, done: item.done } : i)),
       );
-      setError(e instanceof Error ? e.message : "Update failed");
+      setError(userMessage(e, "update"));
     }
   };
 
@@ -355,7 +356,7 @@ export function ChecklistEditor({
       setItems((prev) =>
         prev.map((i) => (i.id === item.id ? { ...i, text: saved } : i)),
       );
-      setError(e instanceof Error ? e.message : "Update failed");
+      setError(userMessage(e, "update"));
     }
   };
 
@@ -367,7 +368,7 @@ export function ChecklistEditor({
       const updated = await client.reorderItems(list.id, ids, applyScope);
       setItems(updated);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Reorder failed");
+      setError(userMessage(e, "reorder"));
       try {
         const refreshed = await client.getChecklist(list.id);
         applyList(refreshed);
@@ -399,7 +400,7 @@ export function ChecklistEditor({
       });
       setItems((prev) => prev.map((i) => (i.id === item.id ? updated : i)));
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Update failed");
+      setError(userMessage(e, "update"));
     }
   };
 
@@ -412,7 +413,7 @@ export function ChecklistEditor({
       await client.deleteItem(list.id, itemId, applyScope);
     } catch (e) {
       setItems(prev);
-      setError(e instanceof Error ? e.message : "Delete failed");
+      setError(userMessage(e, "delete"));
     }
   };
 
@@ -429,7 +430,7 @@ export function ChecklistEditor({
       await onBack();
     } catch (e) {
       hapticNotify("error");
-      setError(e instanceof Error ? e.message : "Delete failed");
+      setError(userMessage(e, "delete"));
       setSaving(false);
     }
   };
@@ -504,7 +505,7 @@ export function ChecklistEditor({
       hapticNotify("success");
     } catch (e) {
       hapticNotify("error");
-      setError(e instanceof Error ? e.message : "Save failed");
+      setError(userMessage(e, "save"));
     } finally {
       setSaving(false);
     }
@@ -626,9 +627,7 @@ export function ChecklistEditor({
               const restored = await client.restoreSeriesDay(list.id, date);
               onOpen(restored.id);
             } catch (e) {
-              setError(
-                e instanceof Error ? e.message : "Could not restore day",
-              );
+              setError(userMessage(e, "restore"));
             }
           }}
         />

@@ -1,5 +1,9 @@
 import { filenameFromDisposition } from "./exportName";
+import { apiErrorFromResponse, networkError } from "./errors";
 import { saveFile } from "./saveFile";
+
+export { ApiError, isAuthError, userMessage } from "./errors";
+export type { ErrorAction } from "./errors";
 
 export type Note = {
   id: string;
@@ -231,22 +235,30 @@ function getInitData(): string {
   return tg?.initData || "";
 }
 
+function serverErrorCode(body: unknown): string | undefined {
+  if (
+    body &&
+    typeof body === "object" &&
+    "error" in body &&
+    typeof (body as { error: unknown }).error === "string"
+  ) {
+    return (body as { error: string }).error;
+  }
+  return undefined;
+}
+
 async function parseBody(res: Response): Promise<unknown> {
   const text = await res.text();
   if (!text) return undefined;
   const trimmed = text.trim();
   if (!trimmed) return undefined;
   if (trimmed.startsWith("<") || trimmed.startsWith("<!")) {
-    throw new Error(
-      `API returned HTML instead of JSON (${res.status}). Is the Go server running?`,
-    );
+    throw apiErrorFromResponse(res.status >= 400 ? res.status : 502);
   }
   try {
     return JSON.parse(trimmed) as unknown;
   } catch {
-    throw new Error(
-      `Invalid JSON from API (${res.status}): ${trimmed.slice(0, 80)}`,
-    );
+    throw apiErrorFromResponse(res.status >= 400 ? res.status : 502);
   }
 }
 
@@ -284,9 +296,7 @@ async function api<T>(
       credentials: "include",
     });
   } catch {
-    throw new Error(
-      `Cannot reach API at ${base}. Start the Go server (go run ./cmd/watch).`,
-    );
+    throw networkError();
   }
 
   if (res.status === 204) return undefined as T;
@@ -294,17 +304,11 @@ async function api<T>(
   const body = await parseBody(res);
 
   if (!res.ok) {
-    if (res.status === 401) {
+    const code = serverErrorCode(body);
+    if (res.status === 401 && code !== "current password required") {
       clearSessionToken();
     }
-    const message =
-      body &&
-      typeof body === "object" &&
-      "error" in body &&
-      typeof (body as { error: unknown }).error === "string"
-        ? (body as { error: string }).error
-        : res.statusText || `Request failed (${res.status})`;
-    throw new Error(message);
+    throw apiErrorFromResponse(res.status, code);
   }
 
   return body as T;
@@ -322,27 +326,19 @@ async function fetchBlob(
   try {
     res = await fetch(`${base}${path}`, { headers, credentials: "include" });
   } catch {
-    throw new Error(
-      `Cannot reach API at ${base}. Start the Go server (go run ./cmd/watch).`,
-    );
+    throw networkError();
   }
   if (!res.ok) {
-    if (res.status === 401) clearSessionToken();
-    let message = res.statusText || `Request failed (${res.status})`;
+    let code: string | undefined;
     try {
-      const body = await parseBody(res);
-      if (
-        body &&
-        typeof body === "object" &&
-        "error" in body &&
-        typeof (body as { error: unknown }).error === "string"
-      ) {
-        message = (body as { error: string }).error;
-      }
+      code = serverErrorCode(await parseBody(res));
     } catch {
-      /* keep status text */
+      /* status is enough */
     }
-    throw new Error(message);
+    if (res.status === 401 && code !== "current password required") {
+      clearSessionToken();
+    }
+    throw apiErrorFromResponse(res.status, code);
   }
   const blob = await res.blob();
   return {
@@ -410,6 +406,31 @@ export async function authLogin(username: string, password: string) {
   );
 }
 
+export async function authRequestPasswordReset(username: string) {
+  await api(
+    "/api/auth/password-reset",
+    { method: "POST", body: JSON.stringify({ username }) },
+    { auth: false, api: "telegram" },
+  );
+}
+
+export async function authConfirmPasswordReset(
+  username: string,
+  code: string,
+  password: string,
+) {
+  return storeAuth(
+    await api<AuthResponse>(
+      "/api/auth/password-reset/confirm",
+      {
+        method: "POST",
+        body: JSON.stringify({ username, code, password }),
+      },
+      { auth: false },
+    ),
+  );
+}
+
 export async function authDev() {
   return storeAuth(
     await api<AuthResponse>("/api/auth/dev", { method: "POST" }, { auth: false }),
@@ -446,6 +467,13 @@ export const client = {
     api<Me>("/api/me/credentials", {
       method: "PUT",
       body: JSON.stringify(body),
+    }),
+  requestPasswordReset: () =>
+    api("/api/me/password-reset", { method: "POST" }, { api: "telegram" }),
+  confirmPasswordReset: (code: string, password: string) =>
+    api<Me>("/api/me/password-reset/confirm", {
+      method: "POST",
+      body: JSON.stringify({ code, password }),
     }),
   listNotes: () => api<Note[]>("/api/notes"),
   getNote: (id: string) => api<Note>(`/api/notes/${id}`),

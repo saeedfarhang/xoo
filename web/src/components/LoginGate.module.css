@@ -119,6 +119,34 @@
   filter: brightness(1.05);
 }
 
+.primary:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.textBtn {
+  border: none;
+  background: transparent;
+  color: var(--highlight);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  padding: 0.35rem 0;
+  cursor: pointer;
+  align-self: flex-start;
+}
+
+.textBtn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.codeInput {
+  letter-spacing: 0.28em;
+  font-variant-numeric: tabular-nums;
+  font-size: 1.15rem;
+}
+
 .error {
   margin: 0;
   color: var(--danger, #c0392b);

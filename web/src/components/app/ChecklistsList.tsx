@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { client, type ApplyScope, type Checklist } from "@/lib/api";
+import { client, userMessage, type ApplyScope, type Checklist } from "@/lib/api";
 import { ActionSheet } from "@/components/ActionSheet";
 import { hapticImpact, hapticNotify, hapticSelect } from "@/lib/telegram";
 import { collapseChecklists } from "./collapseChecklists";
@@ -74,7 +74,7 @@ export function ChecklistsList({
       await onRefresh();
     } catch (e) {
       hapticNotify("error");
-      setError(e instanceof Error ? e.message : "Delete failed");
+      setError(userMessage(e, "delete"));
     } finally {
       setBusy(false);
     }

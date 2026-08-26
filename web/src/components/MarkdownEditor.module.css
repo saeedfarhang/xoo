@@ -230,8 +230,30 @@
   gap: 0.5rem;
 }
 
-.prose :global(ul[data-type="taskList"] li label) {
-  margin-top: 0.28rem;
+.prose :global(ul[data-type="taskList"] li > label) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  height: 1.7em;
+  margin: 0;
+  padding: 0;
+}
+
+.prose :global(ul[data-type="taskList"] li input) {
+  width: 1.05em;
+  height: 1.05em;
+  margin: 0;
+  accent-color: var(--highlight);
+}
+
+.prose :global(ul[data-type="taskList"] li > div) {
+  flex: 1;
+  min-width: 0;
+}
+
+.prose :global(ul[data-type="taskList"] li p) {
+  margin: 0;
 }
 
 .prose :global(table) {
@@ -255,13 +277,13 @@
 
 @media (min-width: 880px) {
   .page {
-    max-width: 42rem;
+    max-width: min(75vw, 100%);
     width: 100%;
     margin-inline: auto;
   }
 
   .toolbar {
-    max-width: 42rem;
+    max-width: min(75vw, 100%);
     width: 100%;
     margin-inline: auto;
     border-radius: 14px 14px 0 0;

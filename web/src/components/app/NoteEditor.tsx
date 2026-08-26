@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { client, type Note } from "@/lib/api";
+import { client, userMessage, type Note } from "@/lib/api";
 import { ActionSheet } from "@/components/ActionSheet";
 import { MarkdownBody } from "@/components/MarkdownBody";
 import {
@@ -123,7 +123,7 @@ export function NoteEditor({
         return n;
       } catch (e) {
         setStatus("error");
-        setError(e instanceof Error ? e.message : "Save failed");
+        setError(userMessage(e, "save"));
         hapticNotify("error");
         return latestNote.current;
       } finally {
@@ -161,7 +161,7 @@ export function NoteEditor({
         setMode("preview");
         setStatus("saved");
       } catch (e) {
-        setError(e instanceof Error ? e.message : "Failed to load note");
+        setError(userMessage(e, "load"));
       } finally {
         setLoading(false);
       }
@@ -236,7 +236,7 @@ export function NoteEditor({
     } catch (e) {
       if (e instanceof ExportCancelled) return;
       hapticNotify("error");
-      setError(e instanceof Error ? e.message : "Export failed");
+      setError(userMessage(e, "export"));
     } finally {
       setExporting(false);
     }
@@ -256,7 +256,7 @@ export function NoteEditor({
       onDeleted(noteId);
     } catch (e) {
       hapticNotify("error");
-      setError(e instanceof Error ? e.message : "Delete failed");
+      setError(userMessage(e, "delete"));
       setSaving(false);
     }
   };
