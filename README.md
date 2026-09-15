@@ -1,4 +1,4 @@
-# Biblique
+# Biblique (https://biblique.xooshe.app)
 
 Telegram Mini App for notes and checklists. Next.js UI (Xooshe light/dark) + Go API/bot.
 
